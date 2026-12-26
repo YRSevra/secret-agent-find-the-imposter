@@ -7,6 +7,7 @@ import {
   RoomSessionResult,
   RoleRevealData,
   DiscussionState,
+  DuelGuessView,
   PublicVotingState,
   MatchState,
   RoundResult,
@@ -18,8 +19,13 @@ import {
   ArchivedMatch,
 } from '../types/game';
 
-const API_ENDPOINT = '/.netlify/functions/game';
+const API_ENDPOINT =
+  (import.meta.env?.VITE_API_ENDPOINT as string | undefined)?.trim() ||
+  '/.netlify/functions/game';
 const SESSION_STORAGE_KEY = 'secret_agent_session';
+
+// In-memory session fallback for sandboxed iframes / strict privacy modes where localStorage throws.
+let inMemorySession: PlayerSession | null = null;
 
 export class GameApiService {
   /**
@@ -326,6 +332,66 @@ export class GameApiService {
   }
 
   /**
+   * Start the Duel Mode secret-word guess phase (Host only, after discussion ends).
+   */
+  static async startDuelGuess(
+    roomCode: string
+  ): Promise<ApiResponse<{ duelGuess: DuelGuessView }>> {
+    const session = this.getSession();
+    if (!session || session.roomCode !== roomCode.trim().toUpperCase()) {
+      return { success: false, error: 'No active session credentials', code: 'UNAUTHORIZED' };
+    }
+
+    return await this.request<{ duelGuess: DuelGuessView }>({
+      action: 'START_DUEL_GUESS',
+      roomCode: session.roomCode,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
+    });
+  }
+
+  /**
+   * Fetch authenticated viewer's Duel Guess state (triggers server-side timeout resolution).
+   */
+  static async getDuelGuess(
+    roomCode: string
+  ): Promise<ApiResponse<{ duelGuess: DuelGuessView }>> {
+    const session = this.getSession();
+    if (!session || session.roomCode !== roomCode.trim().toUpperCase()) {
+      return { success: false, error: 'No active session credentials', code: 'UNAUTHORIZED' };
+    }
+
+    return await this.request<{ duelGuess: DuelGuessView }>({
+      action: 'GET_DUEL_GUESS',
+      roomCode: session.roomCode,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
+    });
+  }
+
+  /**
+   * Submit the Imposter's single secret-word guess (or explicit abstention) in Duel Mode.
+   */
+  static async submitDuelGuess(
+    roomCode: string,
+    params: { guess?: string; abstain?: boolean }
+  ): Promise<ApiResponse<{ duelGuess: DuelGuessView }>> {
+    const session = this.getSession();
+    if (!session || session.roomCode !== roomCode.trim().toUpperCase()) {
+      return { success: false, error: 'No active session credentials', code: 'UNAUTHORIZED' };
+    }
+
+    return await this.request<{ duelGuess: DuelGuessView }>({
+      action: 'SUBMIT_DUEL_GUESS',
+      roomCode: session.roomCode,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
+      guess: params.guess,
+      abstain: params.abstain,
+    });
+  }
+
+  /**
    * Start the secure voting session (Host only or automated transition).
    */
   static async startVoting(
@@ -415,9 +481,16 @@ export class GameApiService {
   static async getMatch(
     roomCode: string
   ): Promise<ApiResponse<{ match: MatchState }>> {
+    const session = this.getSession();
+    if (!session || session.roomCode !== roomCode.trim().toUpperCase()) {
+      return { success: false, error: 'No active session credentials', code: 'UNAUTHORIZED' };
+    }
+
     return await this.request<{ match: MatchState }>({
       action: 'GET_MATCH',
-      roomCode: roomCode.trim().toUpperCase(),
+      roomCode: session.roomCode,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
     });
   }
 
@@ -427,9 +500,16 @@ export class GameApiService {
   static async getScoreboard(
     roomCode: string
   ): Promise<ApiResponse<{ scoreboard: ScoreboardEntry[] }>> {
+    const session = this.getSession();
+    if (!session || session.roomCode !== roomCode.trim().toUpperCase()) {
+      return { success: false, error: 'No active session credentials', code: 'UNAUTHORIZED' };
+    }
+
     return await this.request<{ scoreboard: ScoreboardEntry[] }>({
       action: 'GET_SCOREBOARD',
-      roomCode: roomCode.trim().toUpperCase(),
+      roomCode: session.roomCode,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
     });
   }
 
@@ -695,9 +775,16 @@ export class GameApiService {
     roomCode: string,
     inactivityThresholdHours?: number
   ): Promise<ApiResponse<{ expired: boolean; room?: Room }>> {
+    const session = this.getSession();
+    if (!session || session.roomCode !== roomCode.trim().toUpperCase()) {
+      return { success: false, error: 'No active session credentials', code: 'UNAUTHORIZED' };
+    }
+
     return await this.request<{ expired: boolean; room?: Room }>({
       action: 'EXPIRE_ROOM',
-      roomCode: roomCode.trim().toUpperCase(),
+      roomCode: session.roomCode,
+      playerId: session.playerId,
+      sessionToken: session.sessionToken,
       inactivityThresholdHours,
     });
   }
@@ -721,31 +808,35 @@ export class GameApiService {
     });
   }
 
-  /* Player Session Management (localStorage - browser specific only) */
+  /* Player Session Management (localStorage with safe in-memory fallback for restricted iframes) */
 
   static saveSession(session: PlayerSession): void {
+    inMemorySession = session;
     try {
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-    } catch (err) {
-      console.warn('Failed to persist session to localStorage:', err);
+    } catch {
+      // Restricted iframe / private mode: session remains active in memory for this tab
     }
   }
 
   static getSession(): PlayerSession | null {
     try {
       const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-      if (!raw) return null;
-      return JSON.parse(raw) as PlayerSession;
+      if (!raw) return inMemorySession;
+      const parsed = JSON.parse(raw) as PlayerSession;
+      inMemorySession = parsed;
+      return parsed;
     } catch {
-      return null;
+      return inMemorySession;
     }
   }
 
   static clearSession(): void {
+    inMemorySession = null;
     try {
       localStorage.removeItem(SESSION_STORAGE_KEY);
-    } catch (err) {
-      console.warn('Failed to clear session from localStorage:', err);
+    } catch {
+      // Ignore storage removal errors in restricted iframes
     }
   }
 

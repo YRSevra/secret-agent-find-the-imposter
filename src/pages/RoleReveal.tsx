@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Room, Player, RoleRevealData } from '../types/game';
 import { GameApiService } from '../services/gameApi';
@@ -34,67 +34,111 @@ export const RoleReveal: React.FC = () => {
   const [isBriefingHidden, setIsBriefingHidden] = useState(false);
   const [isStartingDiscussion, setIsStartingDiscussion] = useState(false);
 
+  const isMountedRef = useRef(true);
+  const isPollingRef = useRef(false);
+  const loadedRoleRoundRef = useRef<number | null>(null);
+
   const fetchRoleAndRoom = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
     try {
       // 1. Fetch safe room metadata
       const roomRes = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!roomRes.success || !roomRes.data) {
         setError(roomRes.error || 'Failed to retrieve room briefing.');
         setIsLoading(false);
         return;
       }
-      setRoom(roomRes.data.room);
+
+      const latestRoom = roomRes.data.room;
+      setRoom(latestRoom);
 
       // If room has progressed past role reveal, route to the active arena
-      if (roomRes.data.room.status === 'DISCUSSION') {
+      if (latestRoom.status === 'DISCUSSION') {
         navigate(`/room/${code}/discussion`);
         return;
       }
-      if (roomRes.data.room.status === 'VOTING') {
+      if (latestRoom.status === 'DUEL_GUESS') {
+        navigate(`/room/${code}/duel-guess`);
+        return;
+      }
+      if (latestRoom.status === 'VOTING') {
         navigate(`/room/${code}/voting`);
         return;
       }
-      if (roomRes.data.room.status === 'ROUND_SUMMARY') {
+      if (latestRoom.status === 'ROUND_SUMMARY') {
         navigate(`/room/${code}/round-summary`);
         return;
       }
-      if (roomRes.data.room.status === 'MATCH_COMPLETED') {
+      if (latestRoom.status === 'MATCH_COMPLETED') {
         navigate(`/room/${code}/final-results`);
         return;
       }
+      if (latestRoom.status === 'REMATCH_PENDING' || latestRoom.status === 'REMATCH_READY') {
+        navigate(`/room/${code}/rematch`);
+        return;
+      }
+      if (latestRoom.status === 'WAITING') {
+        navigate(`/room/${code}`);
+        return;
+      }
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setError(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
 
-      const local = GameApiService.getLocalPlayerFromRoom(roomRes.data.room);
+      const local = GameApiService.getLocalPlayerFromRoom(latestRoom);
       if (local) {
         setCurrentPlayer(local);
       } else {
         const session = GameApiService.getSession();
         if (session && session.roomCode === code.toUpperCase()) {
-          const found = roomRes.data.room.players.find((p) => p.playerId === session.playerId);
+          const found = latestRoom.players.find((p) => p.playerId === session.playerId);
           if (found) setCurrentPlayer(found);
         }
       }
 
-      // 2. Fetch authenticated private role
-      const roleRes = await GameApiService.getMyRole(code);
-      if (!roleRes.success || !roleRes.data) {
-        setError(roleRes.error || 'Failed to decrypt operative assignment.');
-        setIsLoading(false);
-        return;
+      // 2. Fetch authenticated private role once per round to avoid duplicate API requests
+      const currentRoundNumber = latestRoom.currentRound?.roundNumber ?? null;
+      if (currentRoundNumber !== null && loadedRoleRoundRef.current !== currentRoundNumber) {
+        const roleRes = await GameApiService.getMyRole(code);
+        if (!isMountedRef.current) return;
+
+        if (!roleRes.success || !roleRes.data) {
+          setError(roleRes.error || 'Failed to decrypt operative assignment.');
+          setIsLoading(false);
+          return;
+        }
+
+        loadedRoleRoundRef.current = roleRes.data.roundNumber;
+        setRoleData(roleRes.data);
       }
 
-      setRoleData(roleRes.data);
       setIsLoading(false);
     } catch {
+      if (!isMountedRef.current) return;
       setError('Encrypted communication failure with agency satellite.');
       setIsLoading(false);
+    } finally {
+      isPollingRef.current = false;
     }
   }, [code, navigate]);
 
   useEffect(() => {
-    fetchRoleAndRoom();
+    isMountedRef.current = true;
+    void fetchRoleAndRoom();
     const interval = setInterval(fetchRoleAndRoom, 2500);
-    return () => clearInterval(interval);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
   }, [fetchRoleAndRoom]);
 
   const handleStartDiscussion = async () => {

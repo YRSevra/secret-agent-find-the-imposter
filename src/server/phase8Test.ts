@@ -90,7 +90,7 @@ async function runPhase8Tests() {
 
     // 2. Complete all 3 interrogation turns
     // Turn 1
-    const d1 = (await RoomManager.handleRequest({ action: 'GET_DISCUSSION', roomCode: room.code })) as ApiResponse<{ discussion: DiscussionState }>;
+    const d1 = (await RoomManager.handleRequest({ action: 'GET_DISCUSSION', roomCode: room.code, playerId: room.host.id, sessionToken: room.host.token })) as ApiResponse<{ discussion: DiscussionState }>;
     const act1 = d1.data!.discussion.activePlayerId;
     const tok1 = act1 === room.host.id ? room.host.token : (act1 === room.p2.id ? room.p2.token : room.p3.token);
     const trg1 = act1 === room.host.id ? room.p2.id : room.host.id;
@@ -144,6 +144,8 @@ async function runPhase8Tests() {
   const matchCheck = (await RoomManager.handleRequest({
     action: 'GET_MATCH',
     roomCode: matchRoom.code,
+    playerId: matchRoom.host.id,
+    sessionToken: matchRoom.host.token,
   })) as ApiResponse<{ match: MatchState }>;
   assert(matchCheck.success, 'Retrieved match state');
   const matchData = matchCheck.data!.match;
@@ -412,7 +414,7 @@ async function runPhase8Tests() {
   const { room: rTieDisc } = await RoomStorage.getRoom(tieMatchRoom.code);
   rTieDisc!.currentVoting!.endTime = new Date(Date.now() - 5000).toISOString();
   await RoomStorage.saveRoom(rTieDisc!);
-  await RoomManager.handleRequest({ action: 'GET_VOTING', roomCode: tieMatchRoom.code });
+  await RoomManager.handleRequest({ action: 'GET_VOTING', roomCode: tieMatchRoom.code, playerId: tieMatchRoom.host.id, sessionToken: tieMatchRoom.host.token });
 
   // Revote tie (second tie)
   await RoomManager.handleRequest({ action: 'SUBMIT_VOTE', roomCode: tieMatchRoom.code, playerId: tieMatchRoom.host.id, sessionToken: tieMatchRoom.host.token, targetPlayerId: tieMatchRoom.p2.id });
@@ -437,6 +439,8 @@ async function runPhase8Tests() {
   const sbRes = (await RoomManager.handleRequest({
     action: 'GET_SCOREBOARD',
     roomCode: matchRoom.code,
+    playerId: matchRoom.host.id,
+    sessionToken: matchRoom.host.token,
   })) as ApiResponse<{ scoreboard: ScoreboardEntry[] }>;
   assert(sbRes.success, 'Retrieved scoreboard successfully');
   const scoreboard = sbRes.data!.scoreboard;

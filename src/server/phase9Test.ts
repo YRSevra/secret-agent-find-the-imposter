@@ -471,15 +471,28 @@ async function runPhase9Tests() {
 
     await RoomManager.handleRequest({ action: 'START_GAME', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
 
-    // Play 3 duel rounds
+    // Play 3 duel rounds using the dedicated Duel Guess phase
     for (let r = 1; r <= 3; r++) {
       if (r > 1) {
         await RoomManager.handleRequest({ action: 'START_NEXT_ROUND', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
       }
-      await RoomManager.handleRequest({ action: 'START_VOTING', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
-      await RoomManager.handleRequest({ action: 'SUBMIT_VOTE', roomCode: duelCode, playerId: dHId, sessionToken: dHToken, targetPlayerId: dP2Id });
-      await RoomManager.handleRequest({ action: 'SUBMIT_VOTE', roomCode: duelCode, playerId: dP2Id, sessionToken: dP2Token, targetPlayerId: dHId });
-      await RoomManager.handleRequest({ action: 'CLOSE_VOTING', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
+      await RoomManager.handleRequest({ action: 'START_DISCUSSION', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
+      const { room: duelDiscRoom } = await RoomStorage.getRoom(duelCode);
+      duelDiscRoom!.currentDiscussion!.status = 'COMPLETED';
+      duelDiscRoom!.currentDiscussion!.currentPhase = 'COMPLETED';
+      const duelImpId = duelDiscRoom!.currentRound!.imposterPlayerId;
+      const duelWord = duelDiscRoom!.currentRound!.secretWord;
+      await RoomStorage.saveRoom(duelDiscRoom!);
+
+      await RoomManager.handleRequest({ action: 'START_DUEL_GUESS', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
+      const impToken = duelImpId === dHId ? dHToken : dP2Token;
+      await RoomManager.handleRequest({
+        action: 'SUBMIT_DUEL_GUESS',
+        roomCode: duelCode,
+        playerId: duelImpId,
+        sessionToken: impToken,
+        guess: r === 2 ? duelWord : 'wrong-duel-guess',
+      });
       await RoomManager.handleRequest({ action: 'APPLY_ROUND_SCORING', roomCode: duelCode, playerId: dHId, sessionToken: dHToken });
     }
 

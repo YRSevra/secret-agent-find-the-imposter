@@ -39,18 +39,35 @@ export const RoundSummary: React.FC = () => {
   const [networkStatus, setNetworkStatus] = useState<'connected' | 'reconnecting' | 'error'>('connected');
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const isMountedRef = useRef<boolean>(true);
+  const isPollingRef = useRef<boolean>(false);
+  const isApplyingScoringRef = useRef<boolean>(false);
   const lastMatchVersionRef = useRef<number>(-1);
+  const consecutiveFailuresRef = useRef<number>(0);
+  const isNetworkErrorRef = useRef<boolean>(false);
 
   const fetchSummaryData = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
     try {
       const roomRes = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!roomRes.success || !roomRes.data) {
-        setNetworkStatus('reconnecting');
+        consecutiveFailuresRef.current++;
+        const isTerminal =
+          roomRes.code === 'ROOM_NOT_FOUND' || roomRes.code === 'STORAGE_CONFIG_ERROR';
+        if (isTerminal || consecutiveFailuresRef.current >= 3) {
+          setNetworkStatus('error');
+          isNetworkErrorRef.current = true;
+          setActionError(roomRes.error || 'Unable to load room summary. Please retry.');
+          setIsLoading(false);
+        } else {
+          setNetworkStatus('reconnecting');
+        }
         return;
       }
 
-      setNetworkStatus('connected');
       const latestRoom = roomRes.data.room;
       setRoom(latestRoom);
 
@@ -66,62 +83,139 @@ export const RoundSummary: React.FC = () => {
         }
       }
 
-      // If room transitioned back to role reveal for the next round, auto-navigate
+      // If room transitioned to another active phase, auto-navigate
       if (latestRoom.status === 'ROLE_REVEAL') {
         navigate(`/room/${code}/role-reveal`);
+        return;
+      }
+      if (latestRoom.status === 'DISCUSSION') {
+        navigate(`/room/${code}/discussion`);
+        return;
+      }
+      if (latestRoom.status === 'DUEL_GUESS') {
+        navigate(`/room/${code}/duel-guess`);
+        return;
+      }
+      if (latestRoom.status === 'VOTING') {
+        navigate(`/room/${code}/voting`);
         return;
       }
       if (latestRoom.status === 'REMATCH_PENDING' || latestRoom.status === 'REMATCH_READY') {
         navigate(`/room/${code}/rematch`);
         return;
       }
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setRoom(null);
+        setActionError(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
 
-      // Apply scoring if voting is concluded and scoring hasn't been saved yet
-      if (
-        latestRoom.currentVoting?.result &&
+      // Apply scoring if the round resolution (Duel Guess or Classic Voting) is COMPLETED and not yet saved
+      const isResolutionComplete =
+        latestRoom.gameMode === 'duel'
+          ? latestRoom.currentDuelGuess?.status === 'COMPLETED'
+          : latestRoom.currentVoting?.status === 'COMPLETED';
+      const needsScoring =
+        isResolutionComplete &&
         (!latestRoom.currentMatch ||
           !latestRoom.currentMatch.roundHistory.some(
             (r) => r.roundId === latestRoom.currentRound?.roundId
-          ))
-      ) {
-        await GameApiService.applyRoundScoring(code);
+          ));
+
+      if (needsScoring && !isApplyingScoringRef.current) {
+        isApplyingScoringRef.current = true;
+        try {
+          await GameApiService.applyRoundScoring(code);
+        } finally {
+          isApplyingScoringRef.current = false;
+        }
+        if (!isMountedRef.current) return;
       }
 
       // Fetch updated match state
       const matchRes = await GameApiService.getMatch(code);
-      if (matchRes.success && matchRes.data) {
-        const m = matchRes.data.match;
-        if (m.version !== lastMatchVersionRef.current) {
-          lastMatchVersionRef.current = m.version;
-          setMatch(m);
+      if (!isMountedRef.current) return;
+
+      if (!matchRes.success || !matchRes.data) {
+        consecutiveFailuresRef.current++;
+        if (matchRes.code === 'UNAUTHORIZED' || matchRes.code === 'MATCH_NOT_FOUND') {
+          setNetworkStatus('error');
+          isNetworkErrorRef.current = true;
+          setActionError(matchRes.error || 'Unable to access match scores.');
+          setIsLoading(false);
+          return;
         }
+        if (consecutiveFailuresRef.current >= 3) {
+          setNetworkStatus('error');
+          isNetworkErrorRef.current = true;
+          setActionError(matchRes.error || 'Temporary error loading match scores. Retrying...');
+          setIsLoading(false);
+        } else {
+          setNetworkStatus('reconnecting');
+        }
+        return;
+      }
+
+      const m = matchRes.data.match;
+      if (m.version !== lastMatchVersionRef.current) {
+        lastMatchVersionRef.current = m.version;
+        setMatch(m);
       }
 
       // Fetch scoreboard
       const sbRes = await GameApiService.getScoreboard(code);
+      if (!isMountedRef.current) return;
       if (sbRes.success && sbRes.data) {
         setScoreboard(sbRes.data.scoreboard);
       }
 
+      consecutiveFailuresRef.current = 0;
+      setNetworkStatus('connected');
+      if (isNetworkErrorRef.current) {
+        isNetworkErrorRef.current = false;
+        setActionError(null);
+      }
       setIsLoading(false);
     } catch {
-      setNetworkStatus('reconnecting');
+      if (!isMountedRef.current) return;
+      consecutiveFailuresRef.current++;
+      if (consecutiveFailuresRef.current >= 3) {
+        setNetworkStatus('error');
+        isNetworkErrorRef.current = true;
+        setActionError('Network interruption loading round scores. Please retry.');
+        setIsLoading(false);
+      } else {
+        setNetworkStatus('reconnecting');
+      }
+    } finally {
+      isPollingRef.current = false;
     }
   }, [code, navigate]);
 
   useEffect(() => {
-    fetchSummaryData();
+    isMountedRef.current = true;
+    void fetchSummaryData();
     const interval = setInterval(fetchSummaryData, 2000);
-    return () => clearInterval(interval);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
   }, [fetchSummaryData]);
 
   // Host action: advance match to next round
   const handleStartNextRound = async () => {
     if (!code || isStartingNextRound) return;
     setIsStartingNextRound(true);
+    isNetworkErrorRef.current = false;
     setActionError(null);
 
     const res = await GameApiService.startNextRound(code);
+    if (!isMountedRef.current) return;
     setIsStartingNextRound(false);
 
     if (!res.success || !res.data) {
@@ -150,15 +244,29 @@ export const RoundSummary: React.FC = () => {
   if (!room || !currentPlayer || !match) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
-        <Card variant="interactive" className="p-6 space-y-4">
-          <AlertTriangle className="w-10 h-10 text-agency-danger mx-auto" />
+        <Card variant="default" className="p-6 space-y-4 border-agency-warning/40">
+          <AlertTriangle className="w-10 h-10 text-agency-warning mx-auto" />
           <h2 className="text-xl font-bold text-white">Score Record Unavailable</h2>
-          <p className="text-xs text-agency-muted">
+          <p className="text-xs text-agency-muted leading-relaxed">
             {actionError || 'Unable to retrieve authenticated match scores.'}
           </p>
-          <Button variant="secondary" size="md" fullWidth onClick={handleLeave}>
-            RETURN TO BASE
-          </Button>
+          <div className="flex flex-col gap-2 pt-1">
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              onClick={() => {
+                consecutiveFailuresRef.current = 0;
+                setIsLoading(true);
+                void fetchSummaryData();
+              }}
+            >
+              RETRY LOADING SCORES
+            </Button>
+            <Button variant="secondary" size="md" fullWidth onClick={handleLeave}>
+              RETURN TO BASE
+            </Button>
+          </div>
         </Card>
       </div>
     );

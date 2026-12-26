@@ -320,8 +320,12 @@ async function runPhase6Tests() {
   })) as ApiResponse<{ discussion: DiscussionState }>;
   assert(scriptChat.success, 'Script chat message accepted');
   const lastMsg = scriptChat.data!.discussion.messages[1];
-  assert(!lastMsg.text.includes('<script>'), 'Script tag escaped/sanitized');
-  assert(lastMsg.text.includes('&lt;script&gt;'), 'HTML entities properly encoded');
+  assert(!lastMsg.text.includes('<script>'), 'Script tag stripped/sanitized');
+  assert(!lastMsg.text.includes('alert('), 'Script tag body removed');
+  assert(
+    lastMsg.text.includes('&') && lastMsg.text.includes('"quotes"') && !lastMsg.text.includes('&amp;') && !lastMsg.text.includes('&quot;'),
+    'Plain punctuation preserved without double HTML-entity escaping (React JSX escapes safely)'
+  );
 
   // Rate limit test: player attempts to send 6 rapid messages
   let rateLimitTriggered = false;

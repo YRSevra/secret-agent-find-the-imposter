@@ -18,6 +18,11 @@ import {
 } from '../types/game';
 import { RoomStorage } from './storage';
 import { getAvatarById } from '../constants/avatars';
+import {
+  sanitizeFinalResultsForPublic,
+  sanitizeRoundResultForPublic,
+  tokensMatch,
+} from './security';
 
 export class FinalResultsManager {
   /**
@@ -248,7 +253,7 @@ export class FinalResultsManager {
 
       // Authenticate operative
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -270,7 +275,7 @@ export class FinalResultsManager {
       if (match.finalResults) {
         return {
           success: true,
-          data: { finalResults: match.finalResults },
+          data: { finalResults: sanitizeFinalResultsForPublic(match.finalResults) },
         };
       }
 
@@ -297,7 +302,7 @@ export class FinalResultsManager {
       if (saveResult.success) {
         return {
           success: true,
-          data: { finalResults },
+          data: { finalResults: sanitizeFinalResultsForPublic(finalResults) },
         };
       }
     }
@@ -327,7 +332,11 @@ export class FinalResultsManager {
 
     // Authenticate operative
     const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!player || player.sessionToken !== payload.sessionToken) {
+    if (
+      !player ||
+      typeof payload.sessionToken !== 'string' ||
+      !tokensMatch(player.sessionToken, payload.sessionToken)
+    ) {
       return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
 
@@ -375,7 +384,7 @@ export class FinalResultsManager {
 
     // Authenticate operative
     const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!player || player.sessionToken !== payload.sessionToken) {
+    if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
       return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
 
@@ -390,7 +399,7 @@ export class FinalResultsManager {
 
     return {
       success: true,
-      data: { roundHistory: match.roundHistory },
+      data: { roundHistory: match.roundHistory.map(sanitizeRoundResultForPublic) },
     };
   }
 }

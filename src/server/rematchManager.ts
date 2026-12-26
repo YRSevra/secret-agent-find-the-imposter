@@ -23,7 +23,7 @@ import {
 import { RoomStorage } from './storage';
 import { MatchHistoryManager } from './matchHistoryManager';
 import { createNewRound } from './roleAssignment';
-import { sanitizeRoomForPublic } from './security';
+import { sanitizeMatchForPublic, sanitizeRoomForPublic, tokensMatch } from './security';
 
 const DEFAULT_REMATCH_DURATION_SECONDS = 120;
 const DEFAULT_INACTIVITY_EXPIRATION_HOURS = 24;
@@ -51,7 +51,11 @@ export class RematchManager {
 
       // Authenticate caller
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -134,41 +138,67 @@ export class RematchManager {
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
-    const { room: currentRoom, version } = await RoomStorage.getRoom(cleanCode);
-    if (!currentRoom) {
-      return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
-    }
+    let retries = 0;
+    while (retries < 3) {
+      retries++;
+      const { room: currentRoom, version } = await RoomStorage.getRoom(cleanCode);
+      if (!currentRoom) {
+        return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
+      }
 
-    const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!player || player.sessionToken !== payload.sessionToken) {
-      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
-    }
+      const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
+        return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+      }
 
-    if (!currentRoom.currentRematch) {
-      return {
-        success: true,
-        data: {
-          rematch: null,
-          roomStatus: currentRoom.status,
-        },
-      };
-    }
+      if (!currentRoom.currentRematch) {
+        return {
+          success: true,
+          data: {
+            rematch: null,
+            roomStatus: currentRoom.status,
+          },
+        };
+      }
 
-    const rematch = currentRoom.currentRematch;
+      const rematch = currentRoom.currentRematch;
 
-    // Check expiration if still pending
-    if (rematch.status === 'PENDING' && new Date(rematch.expiresAt).getTime() <= Date.now()) {
+      // Check expiration if still pending or ready (before host launches)
+      if (
+        (rematch.status !== 'PENDING' && rematch.status !== 'READY') ||
+        new Date(rematch.expiresAt).getTime() > Date.now()
+      ) {
+        return {
+          success: true,
+          data: {
+            rematch,
+            roomStatus: currentRoom.status,
+          },
+        };
+      }
+
       rematch.status = 'EXPIRED';
       currentRoom.status = 'MATCH_COMPLETED';
-      await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
+      const saveResult = await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
+      if (saveResult.success) {
+        return {
+          success: true,
+          data: {
+            rematch: currentRoom.currentRematch,
+            roomStatus: currentRoom.status,
+          },
+        };
+      }
     }
 
     return {
-      success: true,
-      data: {
-        rematch: currentRoom.currentRematch,
-        roomStatus: currentRoom.status,
-      },
+      success: false,
+      error: 'Concurrency conflict updating rematch status. Please retry.',
+      code: 'CONCURRENT_CONFLICT',
     };
   }
 
@@ -193,7 +223,11 @@ export class RematchManager {
       }
 
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -202,6 +236,15 @@ export class RematchManager {
       }
 
       const rematch = currentRoom.currentRematch;
+
+      // Do not allow responses to cancelled or expired rematch invitations
+      if (rematch.status === 'CANCELLED' || rematch.status === 'EXPIRED') {
+        return {
+          success: false,
+          error: 'This rematch invitation is no longer active',
+          code: 'REMATCH_NOT_ACTIVE',
+        };
+      }
 
       // Check expiration
       if (new Date(rematch.expiresAt).getTime() <= Date.now()) {
@@ -291,7 +334,11 @@ export class RematchManager {
 
       // Authenticate caller (Host only)
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
       if (!player.isHost || currentRoom.hostPlayerId !== payload.playerId) {
@@ -303,6 +350,27 @@ export class RematchManager {
       }
 
       const rematch = currentRoom.currentRematch;
+
+      // Reject starting cancelled or expired rematch invitations
+      if (rematch.status === 'CANCELLED' || rematch.status === 'EXPIRED') {
+        return {
+          success: false,
+          error: 'This rematch invitation is no longer active',
+          code: 'REMATCH_NOT_ACTIVE',
+        };
+      }
+
+      // Check expiration before allowing rematch launch
+      if (new Date(rematch.expiresAt).getTime() <= Date.now()) {
+        rematch.status = 'EXPIRED';
+        currentRoom.status = 'MATCH_COMPLETED';
+        await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
+        return {
+          success: false,
+          error: 'Rematch invitation has expired',
+          code: 'REMATCH_EXPIRED',
+        };
+      }
 
       // Verify all players are ready
       const allReady = currentRoom.players.every((p) => rematch.readyPlayerIds.includes(p.playerId));
@@ -358,6 +426,7 @@ export class RematchManager {
         status: 'ROLE_REVEAL',
         currentRound: newRound,
         currentDiscussion: undefined,
+        currentDuelGuess: undefined,
         currentVoting: undefined,
         currentMatch: newMatch,
         currentRematch: undefined, // Clear rematch state
@@ -371,7 +440,7 @@ export class RematchManager {
           success: true,
           data: {
             room: sanitizeRoomForPublic(updatedRoom),
-            match: newMatch,
+            match: sanitizeMatchForPublic(newMatch),
           },
         };
       }
@@ -404,7 +473,11 @@ export class RematchManager {
       }
 
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
       if (!player.isHost || currentRoom.hostPlayerId !== payload.playerId) {
@@ -412,6 +485,13 @@ export class RematchManager {
       }
 
       if (currentRoom.currentRematch) {
+        if (currentRoom.currentRematch.status === 'EXPIRED') {
+          return {
+            success: false,
+            error: 'Rematch invitation has already expired',
+            code: 'REMATCH_EXPIRED',
+          };
+        }
         currentRoom.currentRematch.status = 'CANCELLED';
       }
       currentRoom.status = 'MATCH_COMPLETED';
@@ -452,7 +532,14 @@ export class RematchManager {
       }
 
       const host = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!host || host.sessionToken !== payload.sessionToken || !host.isHost) {
+      if (
+        !host ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(host.sessionToken, payload.sessionToken)
+      ) {
+        return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+      }
+      if (!host.isHost || currentRoom.hostPlayerId !== host.playerId) {
         return { success: false, error: 'Only the current host can transfer leadership', code: 'HOST_ONLY' };
       }
 
@@ -500,7 +587,14 @@ export class RematchManager {
     }
 
     const host = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!host || host.sessionToken !== payload.sessionToken || !host.isHost) {
+    if (
+      !host ||
+      typeof payload.sessionToken !== 'string' ||
+      !tokensMatch(host.sessionToken, payload.sessionToken)
+    ) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+    }
+    if (!host.isHost || currentRoom.hostPlayerId !== host.playerId) {
       return { success: false, error: 'Only the host can close the mission room', code: 'HOST_ONLY' };
     }
 
@@ -520,8 +614,15 @@ export class RematchManager {
   static async expireRoom(
     payload: ExpireRoomPayload
   ): Promise<ApiResponse<{ expired: boolean; room?: Room }>> {
-    if (!payload.roomCode) {
-      return { success: false, error: 'Room code required', code: 'INVALID_PARAMETERS' };
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken
+    ) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
@@ -530,10 +631,23 @@ export class RematchManager {
       return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
     }
 
+    const caller = currentRoom.players.find((p) => p.playerId === payload.playerId);
+    if (!caller || !tokensMatch(caller.sessionToken, payload.sessionToken)) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+    }
+    if (!caller.isHost || currentRoom.hostPlayerId !== caller.playerId) {
+      return {
+        success: false,
+        error: 'Only the mission host can trigger room expiration',
+        code: 'HOST_ONLY',
+      };
+    }
+
     // Active matches must NEVER be expired solely due to timer tick
     const activeStatuses: InternalRoom['status'][] = [
       'ROLE_REVEAL',
       'DISCUSSION',
+      'DUEL_GUESS',
       'VOTING',
       'ROUND_SUMMARY',
     ];

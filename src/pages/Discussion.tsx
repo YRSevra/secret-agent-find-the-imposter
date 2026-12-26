@@ -50,27 +50,53 @@ export const Discussion: React.FC = () => {
   // Authoritative countdown timer state
   const [remainingSeconds, setRemainingSeconds] = useState<number>(90);
 
-  // Chat auto-scroll anchor ref
-  const chatBottomRef = useRef<HTMLDivElement>(null);
+  // Chat auto-scroll container ref
+  const chatContainerRef = useRef<HTMLDivElement>(null);
+  const lastMessageCountRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const isPollingRef = useRef<boolean>(false);
+  const loadedRoleRoundRef = useRef<number | null>(null);
+  const lastDiscIdRef = useRef<string | null>(null);
   const lastDiscVersionRef = useRef<number>(-1);
+  const lastDiscStatusRef = useRef<DiscussionState['status'] | null>(null);
   const consecutiveFailuresRef = useRef<number>(0);
+  const isNetworkErrorRef = useRef<boolean>(false);
+  const triggeredExpiryDiscIdRef = useRef<string | null>(null);
+
+  const applyDiscussionState = useCallback((disc: DiscussionState) => {
+    const isNewSession = disc.discussionId !== lastDiscIdRef.current;
+    const isNewer =
+      disc.version > lastDiscVersionRef.current || disc.status !== lastDiscStatusRef.current;
+    if (!isNewSession && !isNewer) return;
+
+    lastDiscIdRef.current = disc.discussionId;
+    lastDiscVersionRef.current = disc.version;
+    lastDiscStatusRef.current = disc.status;
+    setDiscussion(disc);
+  }, []);
 
   const fetchDiscussionState = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
     try {
       const res = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!res.success || !res.data) {
         consecutiveFailuresRef.current++;
-        if (consecutiveFailuresRef.current >= 3) {
+        const isTerminal =
+          res.code === 'ROOM_NOT_FOUND' || res.code === 'STORAGE_CONFIG_ERROR';
+        if (isTerminal || consecutiveFailuresRef.current >= 3) {
           setNetworkStatus('error');
+          isNetworkErrorRef.current = true;
+          setActionError(res.error || 'Unable to synchronize with discussion channel. Retrying...');
+          setIsLoading(false);
         } else {
           setNetworkStatus('reconnecting');
         }
         return;
       }
 
-      consecutiveFailuresRef.current = 0;
-      setNetworkStatus('connected');
       const latestRoom = res.data.room;
       setRoom(latestRoom);
 
@@ -87,6 +113,10 @@ export const Discussion: React.FC = () => {
       }
 
       // If room transitioned past discussion, route immediately
+      if (latestRoom.status === 'DUEL_GUESS') {
+        navigate(`/room/${code}/duel-guess`);
+        return;
+      }
       if (latestRoom.status === 'VOTING') {
         navigate(`/room/${code}/voting`);
         return;
@@ -99,47 +129,115 @@ export const Discussion: React.FC = () => {
         navigate(`/room/${code}/final-results`);
         return;
       }
+      if (latestRoom.status === 'REMATCH_PENDING' || latestRoom.status === 'REMATCH_READY') {
+        navigate(`/room/${code}/rematch`);
+        return;
+      }
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setRoom(null);
+        setActionError(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
 
-      // Synchronize discussion state
+      // Authoritative discussion sync via GET_DISCUSSION (triggers server-side expiry transition)
       if (latestRoom.currentDiscussion) {
-        const disc = latestRoom.currentDiscussion;
-        if (disc.version !== lastDiscVersionRef.current) {
-          lastDiscVersionRef.current = disc.version;
-          setDiscussion(disc);
+        const discRes = await GameApiService.getDiscussion(code);
+        if (!isMountedRef.current) return;
+
+        if (!discRes.success || !discRes.data) {
+          consecutiveFailuresRef.current++;
+          if (discRes.code === 'UNAUTHORIZED' || discRes.code === 'DISCUSSION_NOT_FOUND') {
+            setNetworkStatus('error');
+            isNetworkErrorRef.current = true;
+            setActionError(
+              discRes.error || 'Session expired or discussion channel unavailable.'
+            );
+            setIsLoading(false);
+            return;
+          }
+          setNetworkStatus(consecutiveFailuresRef.current >= 3 ? 'error' : 'reconnecting');
+          if (lastDiscIdRef.current === null) {
+            applyDiscussionState(latestRoom.currentDiscussion);
+          }
+          if (consecutiveFailuresRef.current >= 3) {
+            isNetworkErrorRef.current = true;
+            setActionError(
+              discRes.error || 'Temporary connection issue syncing discussion. Retrying...'
+            );
+            setIsLoading(false);
+          }
+          return;
         }
+
+        applyDiscussionState(discRes.data.discussion);
       } else if (latestRoom.status === 'ROLE_REVEAL') {
         // If room is still in role reveal, route back
         navigate(`/room/${code}/role-reveal`);
         return;
       }
 
+      consecutiveFailuresRef.current = 0;
+      setNetworkStatus('connected');
+      if (isNetworkErrorRef.current) {
+        isNetworkErrorRef.current = false;
+        setActionError(null);
+      }
+
+      // Recover viewer's private role & permitted secret word once per round (safe after refresh)
+      const activeRoundNumber =
+        latestRoom.currentDiscussion?.roundNumber ?? latestRoom.currentRound?.roundNumber ?? null;
+      if (activeRoundNumber !== null && loadedRoleRoundRef.current !== activeRoundNumber) {
+        const rRes = await GameApiService.getMyRole(code);
+        if (!isMountedRef.current) return;
+        if (rRes.success && rRes.data) {
+          loadedRoleRoundRef.current = rRes.data.roundNumber;
+          setRoleData(rRes.data);
+        } else if (rRes.code === 'UNAUTHORIZED') {
+          setActionError(rRes.error || 'Session expired or invalid. Please rejoin the mission room.');
+        }
+      }
+
       setIsLoading(false);
     } catch {
+      if (!isMountedRef.current) return;
       consecutiveFailuresRef.current++;
-      setNetworkStatus(consecutiveFailuresRef.current >= 3 ? 'error' : 'reconnecting');
-    }
-  }, [code, navigate]);
-
-  // Initial load: fetch role & discussion
-  useEffect(() => {
-    const init = async () => {
-      if (!code) return;
-      try {
-        const rRes = await GameApiService.getMyRole(code);
-        if (rRes.success && rRes.data) {
-          setRoleData(rRes.data);
-        }
-      } catch {
-        // Continue even if role retrieval is pending
+      if (consecutiveFailuresRef.current >= 3) {
+        setNetworkStatus('error');
+        isNetworkErrorRef.current = true;
+        setActionError('Network interruption synchronizing discussion arena. Retrying...');
+        setIsLoading(false);
+      } else {
+        setNetworkStatus('reconnecting');
       }
-      await fetchDiscussionState();
-    };
-    init();
+    } finally {
+      isPollingRef.current = false;
+    }
+  }, [code, navigate, applyDiscussionState]);
 
-    // 2-second polling loop
+  // Initial load: recover room route & role, and re-sync immediately when returning to tab
+  useEffect(() => {
+    isMountedRef.current = true;
+    void fetchDiscussionState();
+
     const interval = setInterval(fetchDiscussionState, 2000);
-    return () => clearInterval(interval);
-  }, [code, fetchDiscussionState]);
+    const handleVisibility = () => {
+      if (!document.hidden && isMountedRef.current) {
+        void fetchDiscussionState();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [fetchDiscussionState]);
 
   // Synchronized countdown ticker based on server endTime
   useEffect(() => {
@@ -150,24 +248,40 @@ export const Discussion: React.FC = () => {
       const nowMs = Date.now();
       const diffSec = Math.max(0, Math.ceil((endMs - nowMs) / 1000));
       setRemainingSeconds(diffSec);
+
+      // Promptly trigger authoritative server expiry check once when countdown hits 00:00
+      if (
+        diffSec === 0 &&
+        discussion.status === 'ACTIVE' &&
+        triggeredExpiryDiscIdRef.current !== discussion.discussionId
+      ) {
+        triggeredExpiryDiscIdRef.current = discussion.discussionId;
+        void fetchDiscussionState();
+      }
     };
 
     updateTimer();
     const timerInterval = setInterval(updateTimer, 500);
     return () => clearInterval(timerInterval);
-  }, [discussion]);
+  }, [discussion, fetchDiscussionState]);
 
-  // Auto-scroll chat to bottom on new messages
+  // Auto-scroll only inside chat container when new messages arrive
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const count = discussion?.messages.length || 0;
+    if (count > lastMessageCountRef.current && chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+    lastMessageCountRef.current = count;
   }, [discussion?.messages]);
 
   // Handlers
   const handleStartDiscussion = async () => {
-    if (!code) return;
+    if (!code || isSubmitting) return;
+    isNetworkErrorRef.current = false;
     setActionError(null);
     setIsSubmitting(true);
     const res = await GameApiService.startDiscussion(code);
+    if (!isMountedRef.current) return;
     setIsSubmitting(false);
 
     if (!res.success || !res.data) {
@@ -175,45 +289,46 @@ export const Discussion: React.FC = () => {
       return;
     }
     setRoom(res.data.room);
-    setDiscussion(res.data.discussion);
-    lastDiscVersionRef.current = res.data.discussion.version;
+    applyDiscussionState(res.data.discussion);
   };
 
   const handleSubmitQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!code || !targetPlayerId || !questionText.trim()) return;
+    if (!code || !targetPlayerId || !questionText.trim() || isSubmitting) return;
+    isNetworkErrorRef.current = false;
     setActionError(null);
     setIsSubmitting(true);
 
     const res = await GameApiService.submitQuestion(code, targetPlayerId, questionText.trim());
+    if (!isMountedRef.current) return;
     setIsSubmitting(false);
 
     if (!res.success || !res.data) {
       setActionError(res.error || 'Failed to submit question.');
       return;
     }
-    setDiscussion(res.data.discussion);
-    lastDiscVersionRef.current = res.data.discussion.version;
+    applyDiscussionState(res.data.discussion);
     setQuestionText('');
     setTargetPlayerId('');
   };
 
   const handleSubmitAnswer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!code || !discussion?.questions.length || !answerText.trim()) return;
+    if (!code || !discussion?.questions.length || !answerText.trim() || isSubmitting) return;
+    isNetworkErrorRef.current = false;
     setActionError(null);
     setIsSubmitting(true);
 
     const currentQuestion = discussion.questions[discussion.questions.length - 1];
     const res = await GameApiService.submitAnswer(code, currentQuestion.id, answerText.trim());
+    if (!isMountedRef.current) return;
     setIsSubmitting(false);
 
     if (!res.success || !res.data) {
       setActionError(res.error || 'Failed to submit answer.');
       return;
     }
-    setDiscussion(res.data.discussion);
-    lastDiscVersionRef.current = res.data.discussion.version;
+    applyDiscussionState(res.data.discussion);
     setAnswerText('');
   };
 
@@ -222,31 +337,51 @@ export const Discussion: React.FC = () => {
     if (!code || !chatInput.trim()) return;
     const msg = chatInput.trim();
     setChatInput('');
+    isNetworkErrorRef.current = false;
 
     const res = await GameApiService.sendChatMessage(code, msg);
+    if (!isMountedRef.current) return;
     if (!res.success || !res.data) {
       setActionError(res.error || 'Message transmission failed.');
       return;
     }
-    setDiscussion(res.data.discussion);
-    lastDiscVersionRef.current = res.data.discussion.version;
+    applyDiscussionState(res.data.discussion);
   };
 
   const handleStartVoting = async () => {
     if (!code || isStartingVoting) return;
     setIsStartingVoting(true);
+    isNetworkErrorRef.current = false;
     setActionError(null);
     try {
+      if (room?.gameMode === 'duel') {
+        const res = await GameApiService.startDuelGuess(code);
+        if (!isMountedRef.current) return;
+        if (res.success) {
+          navigate(`/room/${code}/duel-guess`);
+        } else {
+          setActionError(res.error || 'Failed to initiate Duel Guess phase.');
+        }
+        return;
+      }
       const res = await GameApiService.startVoting(code);
+      if (!isMountedRef.current) return;
       if (res.success) {
         navigate(`/room/${code}/voting`);
       } else {
         setActionError(res.error || 'Failed to initiate voting arena.');
       }
     } catch {
-      setActionError('Network failure initiating voting protocol.');
+      if (!isMountedRef.current) return;
+      setActionError(
+        room?.gameMode === 'duel'
+          ? 'Network failure initiating Duel Guess protocol.'
+          : 'Network failure initiating voting protocol.'
+      );
     } finally {
-      setIsStartingVoting(false);
+      if (isMountedRef.current) {
+        setIsStartingVoting(false);
+      }
     }
   };
 
@@ -273,8 +408,23 @@ export const Discussion: React.FC = () => {
             CONNECTION TERMINATED
           </Badge>
           <h2 className="text-xl font-bold text-white">Discussion Link Lost</h2>
-          <div className="pt-2">
-            <Link to="/">
+          <p className="text-xs text-agency-muted leading-relaxed">
+            {actionError || 'Unable to connect to the active discussion arena.'}
+          </p>
+          <div className="pt-2 space-y-2">
+            <Button
+              variant="primary"
+              size="md"
+              fullWidth
+              onClick={() => {
+                consecutiveFailuresRef.current = 0;
+                setIsLoading(true);
+                void fetchDiscussionState();
+              }}
+            >
+              RETRY CONNECTION
+            </Button>
+            <Link to="/" className="block">
               <Button variant="secondary" size="md" fullWidth leftIcon={<ArrowLeft className="w-4 h-4" />}>
                 RETURN TO BRIEFING
               </Button>
@@ -666,7 +816,9 @@ export const Discussion: React.FC = () => {
                   Interrogation Session Finalized
                 </h4>
                 <p className="text-xs text-agency-muted max-w-md mx-auto">
-                  Testimonies have been entered into agency records. Cast your secret ballot to identify the suspected Imposter.
+                  {room.gameMode === 'duel'
+                    ? 'Testimonies have been entered into agency records. The Imposter now gets one chance to deduce the secret word.'
+                    : 'Testimonies have been entered into agency records. Cast your secret ballot to identify the suspected Imposter.'}
                 </p>
 
                 <div className="pt-2 flex justify-center">
@@ -678,16 +830,26 @@ export const Discussion: React.FC = () => {
                       isLoading={isStartingVoting}
                       leftIcon={<Vote className="w-4 h-4" />}
                     >
-                      COMMENCE CLASSIFIED VOTING
+                      {room.gameMode === 'duel'
+                        ? 'COMMENCE DUEL WORD GUESS'
+                        : 'COMMENCE CLASSIFIED VOTING'}
                     </Button>
                   ) : (
                     <Button
                       variant="primary"
                       size="md"
-                      onClick={() => navigate(`/room/${code}/voting`)}
+                      onClick={() =>
+                        navigate(
+                          room.gameMode === 'duel'
+                            ? `/room/${code}/duel-guess`
+                            : `/room/${code}/voting`
+                        )
+                      }
                       leftIcon={<Vote className="w-4 h-4" />}
                     >
-                      ENTER VOTING ARENA
+                      {room.gameMode === 'duel'
+                        ? 'ENTER DUEL GUESS ARENA'
+                        : 'ENTER VOTING ARENA'}
                     </Button>
                   )}
                 </div>
@@ -811,7 +973,7 @@ export const Discussion: React.FC = () => {
               </div>
 
               {/* Chat Message Stream */}
-              <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-xs">
+              <div ref={chatContainerRef} className="flex-1 overflow-y-auto space-y-2 pr-1 text-xs">
                 {discussion.messages.length === 0 ? (
                   <div className="h-full flex items-center justify-center text-agency-muted text-[11px] font-mono text-center p-4">
                     Radio frequencies quiet. Broadcast your thoughts or call out suspect answers below.
@@ -840,7 +1002,6 @@ export const Discussion: React.FC = () => {
                     );
                   })
                 )}
-                <div ref={chatBottomRef} />
               </div>
 
               {/* Chat Message Input */}

@@ -14,6 +14,7 @@ import {
   RoomStorage,
   isProductionEnvironment,
   isNetlifyBlobsAvailable,
+  getMissingNetlifyBlobsConfig,
   getNetlifyStore,
 } from './storage';
 import { handler } from '../../netlify/functions/game';
@@ -143,6 +144,17 @@ async function runTests() {
 
   assert(isProductionEnvironment(), 'Simulated production environment active');
   assert(!isNetlifyBlobsAvailable(), 'Netlify Blobs API credentials absent');
+  assert(
+    getMissingNetlifyBlobsConfig().join(',') === 'NETLIFY_SITE_ID,NETLIFY_BLOBS_TOKEN',
+    'Diagnostic helper reports exact missing variable names without exposing values'
+  );
+
+  // Whitespace-only credentials must be treated as unconfigured
+  process.env.NETLIFY_SITE_ID = '   ';
+  process.env.NETLIFY_BLOBS_TOKEN = '\n\t ';
+  assert(!isNetlifyBlobsAvailable(), 'Whitespace-only Netlify Blobs credentials rejected');
+  delete process.env.NETLIFY_SITE_ID;
+  delete process.env.NETLIFY_BLOBS_TOKEN;
 
   // Attempting to save in unconfigured production fails with actionable error
   const unconfiguredSave = await RoomStorage.saveRoom(sampleRoom);
@@ -155,9 +167,17 @@ async function runTests() {
     'Returns clear actionable error specifying NETLIFY_SITE_ID and NETLIFY_BLOBS_TOKEN'
   );
 
-  // Attempting to get in unconfigured production returns null (never reads local disk)
-  const { room: unconfiguredGet } = await RoomStorage.getRoom(localRoomCode);
-  assert(unconfiguredGet === null, 'Production getRoom never reads local disk when unconfigured');
+  // Attempting to get in unconfigured production throws STORAGE_CONFIG_ERROR (never reads local disk or returns null)
+  let unconfiguredGetCode = '';
+  try {
+    await RoomStorage.getRoom(localRoomCode);
+  } catch (err) {
+    unconfiguredGetCode = (err as { code?: string }).code || '';
+  }
+  assert(
+    unconfiguredGetCode === 'STORAGE_CONFIG_ERROR',
+    'Production getRoom throws STORAGE_CONFIG_ERROR when unconfigured (never reads local disk)'
+  );
 
   // Function handler returns 503 STORAGE_CONFIG_ERROR
   const mockPostEvent = createMockEvent({
@@ -203,13 +223,20 @@ async function runTests() {
   delete process.env.NETLIFY_BLOBS_TOKEN;
   console.log('Test 3 passed.\n');
 
-  console.log('--- TEST 4: Options Preflight & CORS Support ---');
-  const optionsEvent = createMockEvent({ httpMethod: 'OPTIONS' });
+  console.log('--- TEST 4: Options Preflight & Hardened CORS Support ---');
+  const optionsEvent = createMockEvent({
+    httpMethod: 'OPTIONS',
+    headers: { origin: 'http://localhost:5173' },
+  });
   const optionsRes = (await handler(optionsEvent, mockContext)) as HandlerResponse;
   assert(optionsRes.statusCode === 204, 'OPTIONS preflight returns 204 No Content');
   assert(
-    Boolean(optionsRes.headers && optionsRes.headers['Access-Control-Allow-Origin'] === '*'),
-    'CORS header Access-Control-Allow-Origin: * present'
+    Boolean(
+      optionsRes.headers &&
+        optionsRes.headers['Access-Control-Allow-Origin'] === 'http://localhost:5173' &&
+        optionsRes.headers['Vary'] === 'Origin'
+    ),
+    'CORS allowlist echoes permitted origin with Vary: Origin (never wildcard *)'
   );
   console.log('Test 4 passed.\n');
 

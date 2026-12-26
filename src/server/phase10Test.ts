@@ -182,6 +182,8 @@ async function runPhase10Tests() {
     const expireActiveRes = (await RoomManager.handleRequest({
       action: 'EXPIRE_ROOM',
       roomCode: fixture.code,
+      playerId: fixture.players[0].id,
+      sessionToken: fixture.players[0].token,
       inactivityThresholdHours: 0, // Instant
     })) as ApiResponse<unknown>;
     assert(

@@ -1,5 +1,41 @@
 import crypto from 'crypto';
-import { InternalRoom, Room } from '../types/game';
+import {
+  ArchivedMatch,
+  FinalMatchResults,
+  InternalRoom,
+  MatchState,
+  PublicDuelGuessState,
+  Room,
+  RoundResult,
+} from '../types/game';
+
+function sanitizeDuelGuessForPublic(
+  duelGuess: NonNullable<InternalRoom['currentDuelGuess']>
+): PublicDuelGuessState {
+  const base: PublicDuelGuessState = {
+    duelGuessId: duelGuess.duelGuessId,
+    roundId: duelGuess.roundId,
+    roundNumber: duelGuess.roundNumber,
+    status: duelGuess.status,
+    hasSubmitted: duelGuess.hasSubmitted,
+    submittedAt: duelGuess.submittedAt,
+    startTime: duelGuess.startTime,
+    endTime: duelGuess.endTime,
+    durationSeconds: duelGuess.durationSeconds,
+    version: duelGuess.version,
+  };
+
+  if (duelGuess.status === 'COMPLETED') {
+    base.outcome = duelGuess.outcome;
+    base.reason = duelGuess.reason;
+    base.revealedImposterId = duelGuess.revealedImposterId;
+    base.revealedGuess = duelGuess.revealedGuess;
+    base.revealedSecretWord = duelGuess.revealedSecretWord;
+    base.revealedCategory = duelGuess.revealedCategory;
+  }
+
+  return base;
+}
 
 // Alphanumeric charset excluding easily confused characters: 0, O, 1, I, L
 const ROOM_CODE_CHARSET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -31,6 +67,16 @@ export function generateSessionToken(): string {
 }
 
 /**
+ * Constant-time session token comparison to reduce timing side-channel risk.
+ */
+export function tokensMatch(expected: string, provided: string): boolean {
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
  * Sanitize and validate display names.
  */
 export function sanitizeDisplayName(name: unknown): { valid: boolean; value: string; error?: string } {
@@ -45,6 +91,48 @@ export function sanitizeDisplayName(name: unknown): { valid: boolean; value: str
     return { valid: false, value: '', error: 'Display name cannot exceed 16 characters' };
   }
   return { valid: true, value: clean };
+}
+
+/**
+ * Strip individual secret ballot mappings (`votes`) from a RoundResult before returning to clients.
+ */
+export function sanitizeRoundResultForPublic(round: RoundResult): RoundResult {
+  const { votes, ...publicRound } = round;
+  void votes;
+  return publicRound;
+}
+
+/**
+ * Strip private ballot mappings from FinalMatchResults round history.
+ */
+export function sanitizeFinalResultsForPublic(results: FinalMatchResults): FinalMatchResults {
+  return {
+    ...results,
+    roundHistory: results.roundHistory.map(sanitizeRoundResultForPublic),
+  };
+}
+
+/**
+ * Strip private ballot mappings from MatchState before returning to clients.
+ */
+export function sanitizeMatchForPublic(match: MatchState): MatchState {
+  return {
+    ...match,
+    roundHistory: match.roundHistory.map(sanitizeRoundResultForPublic),
+    finalResults: match.finalResults
+      ? sanitizeFinalResultsForPublic(match.finalResults)
+      : undefined,
+  };
+}
+
+/**
+ * Strip private ballot mappings from archived matches.
+ */
+export function sanitizeArchivedMatchForPublic(archived: ArchivedMatch): ArchivedMatch {
+  return {
+    ...archived,
+    roundHistory: archived.roundHistory.map(sanitizeRoundResultForPublic),
+  };
 }
 
 /**
@@ -75,6 +163,9 @@ export function sanitizeRoomForPublic(internalRoom: InternalRoom): Room {
         }
       : undefined,
     currentDiscussion: internalRoom.currentDiscussion,
+    currentDuelGuess: internalRoom.currentDuelGuess
+      ? sanitizeDuelGuessForPublic(internalRoom.currentDuelGuess)
+      : undefined,
     currentVoting: internalRoom.currentVoting
       ? {
           votingId: internalRoom.currentVoting.votingId,
@@ -94,9 +185,13 @@ export function sanitizeRoomForPublic(internalRoom: InternalRoom): Room {
           result: internalRoom.currentVoting.result,
         }
       : undefined,
-    currentMatch: internalRoom.currentMatch,
+    currentMatch: internalRoom.currentMatch
+      ? sanitizeMatchForPublic(internalRoom.currentMatch)
+      : undefined,
     currentRematch: internalRoom.currentRematch,
-    matchHistoryArchive: internalRoom.matchHistoryArchive,
+    matchHistoryArchive: internalRoom.matchHistoryArchive
+      ? internalRoom.matchHistoryArchive.map(sanitizeArchivedMatchForPublic)
+      : undefined,
     createdAt: internalRoom.createdAt,
     updatedAt: internalRoom.updatedAt,
     version: internalRoom.version,

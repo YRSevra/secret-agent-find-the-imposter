@@ -95,7 +95,7 @@ async function runPhase7Tests() {
 
   // Complete discussion turns to mark discussion COMPLETED
   // Turn 1
-  const disc1 = (await RoomManager.handleRequest({ action: 'GET_DISCUSSION', roomCode: roomA.code })) as ApiResponse<{ discussion: DiscussionState }>;
+  const disc1 = (await RoomManager.handleRequest({ action: 'GET_DISCUSSION', roomCode: roomA.code, playerId: roomA.host.id, sessionToken: roomA.host.token })) as ApiResponse<{ discussion: DiscussionState }>;
   const active1 = disc1.data!.discussion.activePlayerId;
   const token1 = active1 === roomA.host.id ? roomA.host.token : (active1 === roomA.p2.id ? roomA.p2.token : roomA.p3.token);
   const target1 = active1 === roomA.host.id ? roomA.p2.id : roomA.host.id;
@@ -464,7 +464,7 @@ async function runPhase7Tests() {
   zeroRevoteRoom!.currentVoting!.endTime = new Date(Date.now() - 5000).toISOString();
   await RoomStorage.saveRoom(zeroRevoteRoom!);
 
-  await RoomManager.handleRequest({ action: 'GET_VOTING', roomCode: roomE.code });
+  await RoomManager.handleRequest({ action: 'GET_VOTING', roomCode: roomE.code, playerId: roomE.host.id, sessionToken: roomE.host.token });
 
   // Expire revote with 0 votes cast
   const { room: zeroRevoteExpire } = await RoomStorage.getRoom(roomE.code);

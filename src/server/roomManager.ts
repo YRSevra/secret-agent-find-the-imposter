@@ -5,6 +5,7 @@ import {
   InternalPlayer,
   RoomSessionResult,
   Room,
+  RoomStatus,
   RoleRevealData,
 } from '../types/game';
 import {
@@ -13,10 +14,12 @@ import {
   generateSessionToken,
   sanitizeDisplayName,
   sanitizeRoomForPublic,
+  tokensMatch,
 } from './security';
-import { RoomStorage } from './storage';
+import { RoomStorage, StorageUnavailableError } from './storage';
 import { createNewRound } from './roleAssignment';
 import { DiscussionManager } from './discussionManager';
+import { DuelManager } from './duelManager';
 import { VotingManager } from './votingManager';
 import { ScoreManager } from './scoreManager';
 import { FinalResultsManager } from './finalResultsManager';
@@ -55,6 +58,12 @@ export class RoomManager {
           return await DiscussionManager.sendChatMessage(req);
         case 'GET_DISCUSSION':
           return await DiscussionManager.getDiscussion(req);
+        case 'START_DUEL_GUESS':
+          return await DuelManager.startDuelGuess(req);
+        case 'GET_DUEL_GUESS':
+          return await DuelManager.getDuelGuess(req);
+        case 'SUBMIT_DUEL_GUESS':
+          return await DuelManager.submitDuelGuess(req);
         case 'START_VOTING':
           return await VotingManager.startVoting(req);
         case 'SUBMIT_VOTE':
@@ -101,7 +110,10 @@ export class RoomManager {
           return { success: false, error: 'Unknown action requested', code: 'INVALID_ACTION' };
       }
     } catch (err) {
-      console.error('Unhandled RoomManager error:', err);
+      if (err instanceof StorageUnavailableError) {
+        return { success: false, error: err.message, code: err.code };
+      }
+      console.error('Unhandled RoomManager error:', err instanceof Error ? err.name : 'UnknownError');
       return { success: false, error: 'Internal intelligence agency server error', code: 'INTERNAL_ERROR' };
     }
   }
@@ -335,7 +347,15 @@ export class RoomManager {
   private static async setReady(
     payload: Extract<GameApiRequest, { action: 'SET_READY' }>
   ): Promise<ApiResponse<{ room: Room }>> {
-    if (!payload.roomCode || !payload.playerId || !payload.sessionToken || typeof payload.isReady !== 'boolean') {
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken ||
+      typeof payload.isReady !== 'boolean'
+    ) {
       return { success: false, error: 'Invalid ready request parameters', code: 'INVALID_PARAMETERS' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
@@ -359,11 +379,11 @@ export class RoomManager {
       // Verify player authentication
       const playerIndex = currentRoom.players.findIndex((p) => p.playerId === payload.playerId);
       if (playerIndex === -1) {
-        return { success: false, error: 'Operative is not registered in this room', code: 'NOT_FOUND' };
+        return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
       const targetPlayer = currentRoom.players[playerIndex];
-      if (targetPlayer.sessionToken !== payload.sessionToken) {
+      if (!tokensMatch(targetPlayer.sessionToken, payload.sessionToken)) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -426,7 +446,11 @@ export class RoomManager {
 
       // Verify Host credentials
       const callingPlayer = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!callingPlayer || callingPlayer.sessionToken !== payload.sessionToken) {
+      if (
+        !callingPlayer ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(callingPlayer.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized session token', code: 'UNAUTHORIZED' };
       }
 
@@ -506,11 +530,19 @@ export class RoomManager {
 
   /**
    * Get Private Player Role (Only the requesting player's role, never leaks imposter or secret word to unauthorized eyes).
+   * Permitted throughout active gameplay phases so players can securely recover their role after refresh.
    */
   private static async getMyRole(
     payload: Extract<GameApiRequest, { action: 'GET_MY_ROLE' }>
   ): Promise<ApiResponse<RoleRevealData>> {
-    if (!payload.roomCode || !payload.playerId || !payload.sessionToken) {
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken
+    ) {
       return { success: false, error: 'Invalid role request parameters', code: 'INVALID_PARAMETERS' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
@@ -520,21 +552,28 @@ export class RoomManager {
       return { success: false, error: `Room ${cleanCode} does not exist`, code: 'ROOM_NOT_FOUND' };
     }
 
-    if (currentRoom.status !== 'ROLE_REVEAL' || !currentRoom.currentRound) {
+    // Authenticate player session first to avoid leaking room phase info to unauthorized callers
+    const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
+    if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+    }
+
+    // Allow secure role recovery across all active round phases (TIE_DISCUSSION and REVOTE occur inside VOTING)
+    const allowedStatuses: RoomStatus[] = [
+      'ROLE_REVEAL',
+      'DISCUSSION',
+      'VOTING',
+      'DUEL_GUESS',
+    ];
+    if (!allowedStatuses.includes(currentRoom.status) || !currentRoom.currentRound) {
       return {
         success: false,
-        error: 'Roles have not been assigned yet for this mission.',
+        error: 'Active round role briefing is not available in the current room state.',
         code: 'ROUND_NOT_INITIALIZED',
       };
     }
 
-    // Authenticate player session
-    const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!player || player.sessionToken !== payload.sessionToken) {
-      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
-    }
-
-    const assignedRole = currentRoom.currentRound.playerRoles[payload.playerId];
+    const assignedRole = currentRoom.currentRound.playerRoles[player.playerId];
     if (!assignedRole) {
       return { success: false, error: 'No role assigned to this operative', code: 'NO_ROLE_ASSIGNED' };
     }
@@ -549,23 +588,35 @@ export class RoomManager {
           category: currentRoom.currentRound.selectedCategory,
         },
       };
-    } else {
-      // IMPOSTER
-      return {
-        success: true,
-        data: {
-          role: 'IMPOSTER',
-          roundNumber: currentRoom.currentRound.roundNumber,
-          secretWord: null,
-          category: null,
-          warning: 'CLASSIFIED: YOU ARE THE IMPOSTER. BLEND IN AND DISCOVER THE SECRET.',
-        },
-      };
     }
+
+    // IMPOSTER: strictly never expose secretWord or category
+    return {
+      success: true,
+      data: {
+        role: 'IMPOSTER',
+        roundNumber: currentRoom.currentRound.roundNumber,
+        secretWord: null,
+        category: null,
+        warning: 'CLASSIFIED: YOU ARE THE IMPOSTER. BLEND IN AND DISCOVER THE SECRET.',
+      },
+    };
   }
 
   /**
-   * Leave a room.
+   * Leave a room with CAS concurrency protection and phase-aware active-game cleanup.
+   *
+   * Departure Policy:
+   * - WAITING: remove player; promote oldest remaining player if host left; delete empty unplayed room.
+   * - Active Duel Mode (ROLE_REVEAL, DISCUSSION, DUEL_GUESS): close room (1-player Duel is unplayable).
+   * - Active Classic Mode:
+   *   - ROLE_REVEAL: close room if Imposter left or < 2 players remain.
+   *   - DISCUSSION: prune from playerOrder and advance turn if active/target departed;
+   *     if Imposter departed, transition to completed VOTING with AGENTS_WIN so remaining Agents can score.
+   *   - VOTING: prune from eligibleVoterIds/eligibleTargetIds/votes; if Imposter departed, conclude as AGENTS_WIN;
+   *     otherwise auto-tally immediately if all remaining eligible voters have voted (or 1 target remains in REVOTE).
+   *   - Any phase dropping below 2 remaining players transitions to CLOSED.
+   * - REMATCH_PENDING / REMATCH_READY: prune readiness; cancel back to MATCH_COMPLETED if below minPlayers.
    */
   private static async leaveRoom(
     payload: Extract<GameApiRequest, { action: 'LEAVE_ROOM' }>
@@ -575,75 +626,308 @@ export class RoomManager {
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
-    const { room, version } = await RoomStorage.getRoom(cleanCode);
-    if (!room) {
-      return { success: true, data: { success: true } }; // Already left / gone
-    }
+    let retries = 0;
+    while (retries < 3) {
+      retries++;
+      const { room, version } = await RoomStorage.getRoom(cleanCode);
+      if (!room) {
+        return { success: true, data: { success: true } }; // Already left / gone
+      }
 
-    // Verify sessionToken matches the internal player
-    const leavingPlayer = room.players.find((p) => p.playerId === payload.playerId);
-    if (!leavingPlayer || leavingPlayer.sessionToken !== payload.sessionToken) {
-      return { success: false, error: 'Invalid operative session', code: 'UNAUTHORIZED' };
-    }
+      // Verify sessionToken matches the internal player (also rejects duplicate/stale leave tokens)
+      const leavingPlayer = room.players.find((p) => p.playerId === payload.playerId);
+      if (
+        !leavingPlayer ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(leavingPlayer.sessionToken, payload.sessionToken)
+      ) {
+        return { success: false, error: 'Invalid operative session', code: 'UNAUTHORIZED' };
+      }
 
-    const remainingPlayers = room.players.filter((p) => p.playerId !== payload.playerId);
+      const remainingPlayers: InternalPlayer[] = room.players
+        .filter((p) => p.playerId !== payload.playerId)
+        .map((p) => ({ ...p }));
 
-    if (remainingPlayers.length === 0) {
-      // If matches were archived or completed, preserve the room as CLOSED to retain historical dossiers
-      if (room.matchHistoryArchive?.length || room.currentMatch) {
-        const closedRoom: InternalRoom = {
-          ...room,
-          status: 'CLOSED',
-          players: [],
-          updatedAt: new Date().toISOString(),
-        };
-        await RoomStorage.saveRoom(closedRoom, { expectedVersion: version });
+      if (remainingPlayers.length === 0) {
+        // If matches were archived or completed, preserve the room as CLOSED to retain historical dossiers
+        if (room.matchHistoryArchive?.length || room.currentMatch) {
+          const closedRoom: InternalRoom = {
+            ...room,
+            status: 'CLOSED',
+            players: [],
+            updatedAt: new Date().toISOString(),
+          };
+          const saveRes = await RoomStorage.saveRoom(closedRoom, { expectedVersion: version });
+          if (saveRes.success) {
+            return { success: true, data: { success: true, closed: true } };
+          }
+          continue;
+        }
+
+        // Empty unplayed room, delete
+        await RoomStorage.deleteRoom(cleanCode);
         return { success: true, data: { success: true, closed: true } };
       }
 
-      // Empty unplayed room, delete
-      await RoomStorage.deleteRoom(cleanCode);
-      return { success: true, data: { success: true, closed: true } };
-    }
+      // If host left, assign host status to the oldest remaining player
+      let newHostId = room.hostPlayerId;
+      if (leavingPlayer.isHost) {
+        remainingPlayers[0].isHost = true;
+        newHostId = remainingPlayers[0].playerId;
+      }
 
-    // If host left, assign host status to the oldest remaining player
-    let newHostId = room.hostPlayerId;
-    if (leavingPlayer.isHost) {
-      remainingPlayers[0].isHost = true;
-      newHostId = remainingPlayers[0].playerId;
-    }
+      let nextStatus: RoomStatus = room.status;
+      let closedRoomFlag = false;
+      const updatedDiscussion = room.currentDiscussion ? { ...room.currentDiscussion } : undefined;
+      let updatedVoting = room.currentVoting
+        ? {
+            ...room.currentVoting,
+            eligibleVoterIds: [...room.currentVoting.eligibleVoterIds],
+            eligibleTargetIds: [...room.currentVoting.eligibleTargetIds],
+            votedPlayerIds: [...room.currentVoting.votedPlayerIds],
+            privateVotes: [...room.currentVoting.privateVotes],
+          }
+        : undefined;
+      let updatedRematch = room.currentRematch ? { ...room.currentRematch } : undefined;
+      const updatedRound = room.currentRound ? { ...room.currentRound } : undefined;
 
-    // Update rematch state if active
-    let updatedRematch = room.currentRematch;
-    let nextStatus = room.status;
+      const isImposterLeaving =
+        updatedRound !== undefined && updatedRound.imposterPlayerId === leavingPlayer.playerId;
 
-    if (updatedRematch) {
-      const ready = updatedRematch.readyPlayerIds.filter((id) => id !== payload.playerId);
-      const declined = updatedRematch.declinedPlayerIds.filter((id) => id !== payload.playerId);
-      const allReady = remainingPlayers.length > 0 && remainingPlayers.every((p) => ready.includes(p.playerId));
+      const buildImposterLeftVoting = (): NonNullable<InternalRoom['currentVoting']> => ({
+        votingId: `vote_forfeit_${Date.now()}`,
+        roundId: updatedRound?.roundId || `rnd_${Date.now()}`,
+        roundNumber: updatedRound?.roundNumber || 1,
+        status: 'COMPLETED',
+        isRevote: false,
+        eligibleVoterIds: remainingPlayers.map((p) => p.playerId),
+        eligibleTargetIds: [],
+        votedPlayerIds: [],
+        totalVotesSubmitted: 0,
+        totalEligibleVoters: remainingPlayers.length,
+        startTime: new Date().toISOString(),
+        endTime: new Date().toISOString(),
+        durationSeconds: 0,
+        version: (updatedVoting?.version ?? 0) + 1,
+        privateVotes: [],
+        tieBreakCount: 0,
+        result: {
+          votingId: `vote_forfeit_${Date.now()}`,
+          roundId: updatedRound?.roundId || `rnd_${Date.now()}`,
+          totalEligiblePlayers: remainingPlayers.length,
+          totalVotesSubmitted: 0,
+          abstentions: remainingPlayers.length,
+          voteCounts: {},
+          highestVoteCount: 0,
+          tiedPlayerIds: [],
+          selectedPlayerId: null,
+          resultStatus: 'AGENTS_WIN',
+          revealedRole: 'IMPOSTER',
+          actualImposterId: leavingPlayer.playerId,
+          eliminatedPlayerId: null,
+        },
+      });
 
-      updatedRematch = {
-        ...updatedRematch,
-        readyPlayerIds: ready,
-        declinedPlayerIds: declined,
-        status: allReady ? 'READY' : 'PENDING',
-        requestedByPlayerId: leavingPlayer.isHost ? newHostId : updatedRematch.requestedByPlayerId,
+      const activePhases: RoomStatus[] = ['ROLE_REVEAL', 'DISCUSSION', 'VOTING', 'DUEL_GUESS'];
+      if (activePhases.includes(room.status)) {
+        if (room.gameMode === 'duel' || remainingPlayers.length < 2) {
+          // 2-player Duel cannot continue with 1 player, and Classic cannot continue solo
+          nextStatus = 'CLOSED';
+          closedRoomFlag = true;
+        } else if (room.status === 'ROLE_REVEAL') {
+          if (isImposterLeaving) {
+            nextStatus = 'CLOSED';
+            closedRoomFlag = true;
+          }
+        } else if (room.status === 'DISCUSSION' && updatedDiscussion) {
+          if (isImposterLeaving) {
+            updatedDiscussion.status = 'COMPLETED';
+            updatedDiscussion.currentPhase = 'COMPLETED';
+            updatedDiscussion.activePlayerId = '';
+            updatedDiscussion.targetPlayerId = null;
+            updatedDiscussion.version += 1;
+            updatedVoting = buildImposterLeftVoting();
+            nextStatus = 'VOTING';
+          } else {
+            const oldOrder = updatedDiscussion.playerOrder;
+            const leavingOrderIdx = oldOrder.indexOf(leavingPlayer.playerId);
+            const newOrder = oldOrder.filter((id) => id !== leavingPlayer.playerId);
+            updatedDiscussion.playerOrder = newOrder;
+
+            if (updatedDiscussion.status === 'ACTIVE') {
+              let nextIdx = updatedDiscussion.currentTurnIndex;
+              if (leavingOrderIdx !== -1 && leavingOrderIdx < nextIdx) {
+                nextIdx = Math.max(0, nextIdx - 1);
+              }
+              const wasActive = updatedDiscussion.activePlayerId === leavingPlayer.playerId;
+              const wasTarget = updatedDiscussion.targetPlayerId === leavingPlayer.playerId;
+
+              if (wasActive || wasTarget) {
+                updatedDiscussion.targetPlayerId = null;
+                if (wasTarget && !wasActive) {
+                  // Move to next speaker's turn cleanly if the interrogated target disconnected
+                  nextIdx += 1;
+                }
+                if (nextIdx >= newOrder.length) {
+                  updatedDiscussion.currentTurnIndex = newOrder.length;
+                  updatedDiscussion.currentPhase = 'COMPLETED';
+                  updatedDiscussion.status = 'COMPLETED';
+                  updatedDiscussion.activePlayerId = '';
+                } else {
+                  updatedDiscussion.currentTurnIndex = nextIdx;
+                  updatedDiscussion.currentPhase = 'ASKING';
+                  updatedDiscussion.activePlayerId = newOrder[nextIdx];
+                }
+              } else {
+                updatedDiscussion.currentTurnIndex = nextIdx;
+              }
+            }
+            updatedDiscussion.version += 1;
+          }
+        } else if (room.status === 'VOTING' && updatedVoting) {
+          if (isImposterLeaving && updatedVoting.status !== 'COMPLETED') {
+            updatedVoting = {
+              ...updatedVoting,
+              eligibleVoterIds: updatedVoting.eligibleVoterIds.filter(
+                (id) => id !== leavingPlayer.playerId
+              ),
+              eligibleTargetIds: updatedVoting.eligibleTargetIds.filter(
+                (id) => id !== leavingPlayer.playerId
+              ),
+              votedPlayerIds: updatedVoting.votedPlayerIds.filter(
+                (id) => id !== leavingPlayer.playerId
+              ),
+              privateVotes: updatedVoting.privateVotes.filter(
+                (v) =>
+                  v.voterPlayerId !== leavingPlayer.playerId &&
+                  v.targetPlayerId !== leavingPlayer.playerId
+              ),
+              status: 'COMPLETED',
+              version: updatedVoting.version + 1,
+              result: {
+                votingId: updatedVoting.votingId,
+                roundId: updatedVoting.roundId,
+                totalEligiblePlayers: remainingPlayers.length,
+                totalVotesSubmitted: updatedVoting.privateVotes.filter(
+                  (v) => v.voterPlayerId !== leavingPlayer.playerId
+                ).length,
+                abstentions: Math.max(
+                  0,
+                  remainingPlayers.length -
+                    updatedVoting.privateVotes.filter(
+                      (v) => v.voterPlayerId !== leavingPlayer.playerId
+                    ).length
+                ),
+                voteCounts: {},
+                highestVoteCount: 0,
+                tiedPlayerIds: [],
+                selectedPlayerId: null,
+                resultStatus: 'AGENTS_WIN',
+                revealedRole: 'IMPOSTER',
+                actualImposterId: leavingPlayer.playerId,
+                eliminatedPlayerId: null,
+              },
+            };
+          } else if (updatedVoting.status === 'ACTIVE' || updatedVoting.status === 'REVOTE') {
+            updatedVoting.eligibleVoterIds = updatedVoting.eligibleVoterIds.filter(
+              (id) => id !== leavingPlayer.playerId
+            );
+            updatedVoting.eligibleTargetIds = updatedVoting.eligibleTargetIds.filter(
+              (id) => id !== leavingPlayer.playerId
+            );
+            updatedVoting.votedPlayerIds = updatedVoting.votedPlayerIds.filter(
+              (id) => id !== leavingPlayer.playerId
+            );
+            updatedVoting.privateVotes = updatedVoting.privateVotes.filter(
+              (v) =>
+                v.voterPlayerId !== leavingPlayer.playerId &&
+                v.targetPlayerId !== leavingPlayer.playerId
+            );
+            updatedVoting.totalEligibleVoters = updatedVoting.eligibleVoterIds.length;
+            updatedVoting.totalVotesSubmitted = updatedVoting.privateVotes.length;
+            updatedVoting.version += 1;
+
+            if (
+              updatedVoting.totalVotesSubmitted >= updatedVoting.totalEligibleVoters ||
+              (updatedVoting.isRevote && updatedVoting.eligibleTargetIds.length <= 1)
+            ) {
+              const draftRoom: InternalRoom = {
+                ...room,
+                players: remainingPlayers,
+                currentRound: updatedRound,
+                currentVoting: updatedVoting,
+              };
+              VotingManager.tallyVotesAndConclude(draftRoom, updatedVoting);
+            }
+          }
+        }
+      }
+
+      // Update rematch state if active
+      if (updatedRematch) {
+        const ready = updatedRematch.readyPlayerIds.filter((id) => id !== payload.playerId);
+        const declined = updatedRematch.declinedPlayerIds.filter((id) => id !== payload.playerId);
+        const minPlayers = room.gameMode === 'duel' ? 2 : 3;
+
+        if (
+          (room.status === 'REMATCH_PENDING' || room.status === 'REMATCH_READY') &&
+          remainingPlayers.length < minPlayers
+        ) {
+          updatedRematch = {
+            ...updatedRematch,
+            readyPlayerIds: ready,
+            declinedPlayerIds: declined,
+            status: 'CANCELLED',
+            requestedByPlayerId: leavingPlayer.isHost ? newHostId : updatedRematch.requestedByPlayerId,
+          };
+          nextStatus = 'MATCH_COMPLETED';
+        } else {
+          const allReady =
+            remainingPlayers.length > 0 && remainingPlayers.every((p) => ready.includes(p.playerId));
+
+          updatedRematch = {
+            ...updatedRematch,
+            readyPlayerIds: ready,
+            declinedPlayerIds: declined,
+            status:
+              updatedRematch.status === 'CANCELLED' || updatedRematch.status === 'EXPIRED'
+                ? updatedRematch.status
+                : allReady
+                  ? 'READY'
+                  : 'PENDING',
+            requestedByPlayerId: leavingPlayer.isHost ? newHostId : updatedRematch.requestedByPlayerId,
+          };
+
+          if (room.status === 'REMATCH_PENDING' || room.status === 'REMATCH_READY') {
+            nextStatus = allReady ? 'REMATCH_READY' : 'REMATCH_PENDING';
+          }
+        }
+      }
+
+      const updatedRoom: InternalRoom = {
+        ...room,
+        status: nextStatus,
+        hostPlayerId: newHostId,
+        players: remainingPlayers,
+        currentRound: updatedRound,
+        currentDiscussion: updatedDiscussion,
+        currentVoting: updatedVoting,
+        currentRematch: updatedRematch,
       };
 
-      if (room.status === 'REMATCH_PENDING' || room.status === 'REMATCH_READY') {
-        nextStatus = allReady ? 'REMATCH_READY' : 'REMATCH_PENDING';
+      const saveRes = await RoomStorage.saveRoom(updatedRoom, { expectedVersion: version });
+      if (saveRes.success) {
+        return {
+          success: true,
+          data: closedRoomFlag ? { success: true, closed: true } : { success: true },
+        };
       }
     }
 
-    const updatedRoom: InternalRoom = {
-      ...room,
-      status: nextStatus,
-      hostPlayerId: newHostId,
-      players: remainingPlayers,
-      currentRematch: updatedRematch,
+    return {
+      success: false,
+      error: 'Concurrency conflict leaving room. Please retry.',
+      code: 'CONCURRENT_CONFLICT',
     };
-
-    await RoomStorage.saveRoom(updatedRoom, { expectedVersion: version });
-    return { success: true, data: { success: true } };
   }
 }

@@ -17,6 +17,7 @@ import {
   ApiResponse,
 } from '../types/game';
 import { RoomStorage } from './storage';
+import { tokensMatch } from './security';
 
 const VOTING_DURATION_SECONDS = 60;
 const TIE_DISCUSSION_DURATION_SECONDS = 30;
@@ -43,8 +44,21 @@ export class VotingManager {
 
       // Authenticate caller
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+      }
+
+      // Duel Mode uses the dedicated Secret Word Guess phase instead of standard voting
+      if (currentRoom.gameMode === 'duel') {
+        return {
+          success: false,
+          error: 'Duel Mode uses the Secret Word Guess phase instead of standard voting.',
+          code: 'DUEL_MODE_NO_VOTING',
+        };
       }
 
       // Only host or authorized transition can start voting
@@ -171,6 +185,15 @@ export class VotingManager {
 
       const voting = currentRoom.currentVoting;
 
+      // Duel Mode uses the dedicated Secret Word Guess phase instead of standard voting
+      if (currentRoom.gameMode === 'duel') {
+        return {
+          success: false,
+          error: 'Duel Mode uses the Secret Word Guess phase instead of standard voting.',
+          code: 'DUEL_MODE_NO_VOTING',
+        };
+      }
+
       // Authoritative timer check: If deadline expired, auto-close and reject late submission
       if (
         (voting.status === 'ACTIVE' || voting.status === 'REVOTE') &&
@@ -196,7 +219,11 @@ export class VotingManager {
 
       // Authenticate voter
       const voter = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!voter || voter.sessionToken !== payload.sessionToken) {
+      if (
+        !voter ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(voter.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -299,54 +326,91 @@ export class VotingManager {
   static async getVoting(
     payload: GetVotingPayload
   ): Promise<ApiResponse<{ voting: PublicVotingState }>> {
-    if (!payload.roomCode) {
-      return { success: false, error: 'Room code is required', code: 'INVALID_PARAMETERS' };
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken
+    ) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
-    const { room: currentRoom, version } = await RoomStorage.getRoom(cleanCode);
-    if (!currentRoom || !currentRoom.currentVoting) {
-      return { success: false, error: 'Voting state not found', code: 'VOTING_NOT_FOUND' };
-    }
+    let retries = 0;
+    while (retries < 3) {
+      retries++;
+      const { room: currentRoom, version } = await RoomStorage.getRoom(cleanCode);
+      if (!currentRoom) {
+        return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
+      }
 
-    // Authenticate caller if credentials are provided
-    if (payload.playerId || payload.sessionToken) {
+      // Authenticate caller membership before revealing voting state or lifecycle
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
         return { success: false, error: 'Operative session not authorized in room', code: 'UNAUTHORIZED' };
       }
-    }
 
-    const voting = currentRoom.currentVoting;
-    let mutated = false;
+      if (!currentRoom.currentVoting) {
+        return { success: false, error: 'Voting state not found', code: 'VOTING_NOT_FOUND' };
+      }
 
-    // 1. Authoritative check: Voting deadline expired
-    if (
-      (voting.status === 'ACTIVE' || voting.status === 'REVOTE') &&
-      Date.now() >= new Date(voting.endTime).getTime()
-    ) {
-      this.tallyVotesAndConclude(currentRoom, voting);
-      mutated = true;
-    }
+      const voting = currentRoom.currentVoting;
 
-    // 2. Authoritative check: Tie discussion timer expired -> trigger revote
-    if (
-      voting.status === 'TIE_DISCUSSION' &&
-      Date.now() >= new Date(voting.endTime).getTime()
-    ) {
-      this.startRevote(currentRoom, voting);
-      mutated = true;
-    }
+      // Duel Mode uses the dedicated Secret Word Guess phase instead of standard voting
+      if (currentRoom.gameMode === 'duel') {
+        return {
+          success: false,
+          error: 'Duel Mode uses the Secret Word Guess phase instead of standard voting.',
+          code: 'DUEL_MODE_NO_VOTING',
+        };
+      }
+      let mutated = false;
 
-    if (mutated) {
-      await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
+      // 1. Authoritative check: Voting deadline expired
+      if (
+        (voting.status === 'ACTIVE' || voting.status === 'REVOTE') &&
+        Date.now() >= new Date(voting.endTime).getTime()
+      ) {
+        this.tallyVotesAndConclude(currentRoom, voting);
+        mutated = true;
+      }
+
+      // 2. Authoritative check: Tie discussion timer expired -> trigger revote
+      if (
+        voting.status === 'TIE_DISCUSSION' &&
+        Date.now() >= new Date(voting.endTime).getTime()
+      ) {
+        this.startRevote(currentRoom, voting);
+        mutated = true;
+      }
+
+      if (!mutated) {
+        return {
+          success: true,
+          data: {
+            voting: this.sanitizeVotingState(currentRoom.currentVoting!),
+          },
+        };
+      }
+
+      const saveResult = await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
+      if (saveResult.success) {
+        return {
+          success: true,
+          data: {
+            voting: this.sanitizeVotingState(currentRoom.currentVoting!),
+          },
+        };
+      }
+      // Retry on concurrent CAS conflict so callers receive the authoritative persisted state
     }
 
     return {
-      success: true,
-      data: {
-        voting: this.sanitizeVotingState(currentRoom.currentVoting!),
-      },
+      success: false,
+      error: 'Concurrency conflict updating voting state. Please retry.',
+      code: 'CONCURRENT_CONFLICT',
     };
   }
 
@@ -371,7 +435,11 @@ export class VotingManager {
 
       // Authenticate caller
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -385,6 +453,15 @@ export class VotingManager {
       }
 
       const voting = currentRoom.currentVoting;
+
+      // Duel Mode uses the dedicated Secret Word Guess phase instead of standard voting
+      if (currentRoom.gameMode === 'duel') {
+        return {
+          success: false,
+          error: 'Duel Mode uses the Secret Word Guess phase instead of standard voting.',
+          code: 'DUEL_MODE_NO_VOTING',
+        };
+      }
       if (voting.status !== 'ACTIVE' && voting.status !== 'REVOTE') {
         return {
           success: true,
@@ -408,8 +485,9 @@ export class VotingManager {
 
   /**
    * Server-authoritative vote counting and outcome resolution.
+   * Exposed for mid-round departure handling in RoomManager.
    */
-  private static tallyVotesAndConclude(
+  static tallyVotesAndConclude(
     room: InternalRoom,
     voting: InternalVotingState
   ): void {

@@ -37,6 +37,7 @@ export const RoomConnection: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdatingReady, setIsUpdatingReady] = useState(false);
   const [isStartingGame, setIsStartingGame] = useState(false);
+  const [isLeaving, setIsLeaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [networkStatus, setNetworkStatus] = useState<'connected' | 'reconnecting' | 'error'>('connected');
   const [copied, setCopied] = useState(false);
@@ -44,13 +45,18 @@ export const RoomConnection: React.FC = () => {
   const [lastSyncTime, setLastSyncTime] = useState<Date>(new Date());
 
   // Ref to track last seen version to prevent redundant state thrashing
+  const isMountedRef = useRef<boolean>(true);
+  const isPollingRef = useRef<boolean>(false);
   const lastVersionRef = useRef<number>(-1);
   const consecutiveFailuresRef = useRef<number>(0);
 
   const fetchRoomState = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
     try {
       const res = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!res.success || !res.data) {
         consecutiveFailuresRef.current++;
         // If room is explicitly not found (404) or failed repeatedly, terminate loading state and display error
@@ -77,6 +83,10 @@ export const RoomConnection: React.FC = () => {
         navigate(`/room/${code}/discussion`);
         return;
       }
+      if (latestRoom.status === 'DUEL_GUESS') {
+        navigate(`/room/${code}/duel-guess`);
+        return;
+      }
       if (latestRoom.status === 'VOTING') {
         navigate(`/room/${code}/voting`);
         return;
@@ -93,9 +103,19 @@ export const RoomConnection: React.FC = () => {
         navigate(`/room/${code}/rematch`);
         return;
       }
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setRoom(null);
+        setActionError(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
 
       // Only update room state if version changed or initial load
-      if (latestRoom.version !== lastVersionRef.current || !room) {
+      if (latestRoom.version !== lastVersionRef.current || lastVersionRef.current === -1) {
         lastVersionRef.current = latestRoom.version;
         setRoom(latestRoom);
 
@@ -115,6 +135,7 @@ export const RoomConnection: React.FC = () => {
       setLastSyncTime(new Date());
       setIsLoading(false);
     } catch {
+      if (!isMountedRef.current) return;
       consecutiveFailuresRef.current++;
       if (consecutiveFailuresRef.current >= 2) {
         setNetworkStatus('error');
@@ -123,22 +144,47 @@ export const RoomConnection: React.FC = () => {
       } else {
         setNetworkStatus('reconnecting');
       }
+    } finally {
+      isPollingRef.current = false;
     }
-  }, [code, room, navigate]);
+  }, [code, navigate]);
 
   useEffect(() => {
-    fetchRoomState();
+    isMountedRef.current = true;
+    void fetchRoomState();
     // 2-second real-time polling synchronization
     const interval = setInterval(fetchRoomState, 2000);
-    return () => clearInterval(interval);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
   }, [fetchRoomState]);
 
-  // Copy Room Code action
+  // Copy Room Code action (safe inside sandboxed iframes without clipboard-write permission)
   const handleCopyCode = () => {
     if (!code) return;
-    navigator.clipboard.writeText(code.toUpperCase());
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const text = code.toUpperCase();
+    const markCopied = () => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(markCopied).catch(() => {
+        try {
+          const input = document.createElement('input');
+          input.value = text;
+          document.body.appendChild(input);
+          input.select();
+          document.execCommand('copy');
+          document.body.removeChild(input);
+          markCopied();
+        } catch {
+          setActionError(`Room code: ${text} (copy manually if clipboard is restricted)`);
+        }
+      });
+      return;
+    }
+    setActionError(`Room code: ${text} (copy manually if clipboard is restricted)`);
   };
 
   // Web Share invitation action with clipboard fallback
@@ -204,8 +250,10 @@ export const RoomConnection: React.FC = () => {
     lastVersionRef.current = res.data.room.version;
   };
 
-  // Disconnect / Leave Room
+  // Disconnect / Leave Room (guarded against duplicate requests)
   const handleLeaveRoom = async () => {
+    if (isLeaving) return;
+    setIsLeaving(true);
     if (code) {
       await GameApiService.leaveRoom(code);
     }
@@ -613,6 +661,8 @@ export const RoomConnection: React.FC = () => {
           variant="secondary"
           size="sm"
           onClick={handleLeaveRoom}
+          isLoading={isLeaving}
+          disabled={isLeaving}
           leftIcon={<ArrowLeft className="w-4 h-4" />}
         >
           DISCONNECT & RETURN HOME

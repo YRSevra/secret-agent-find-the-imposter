@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Room, Player, RematchState } from '../types/game';
 import { GameApiService } from '../services/gameApi';
@@ -28,15 +28,32 @@ export const RematchLobby: React.FC = () => {
   const [rematch, setRematch] = useState<RematchState | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isActionLoading, setIsActionLoading] = useState(false);
+  const [isLeaving, setIsLeaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(120);
 
+  const isMountedRef = useRef<boolean>(true);
+  const isPollingRef = useRef<boolean>(false);
+  const consecutiveFailuresRef = useRef<number>(0);
+  const triggeredExpiryRematchIdRef = useRef<string | null>(null);
+  const isNetworkErrorRef = useRef<boolean>(false);
+
   const fetchLobbyState = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
     try {
       const roomRes = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!roomRes.success || !roomRes.data) {
-        setErrorMessage(roomRes.error || 'Failed to sync with mission server.');
+        consecutiveFailuresRef.current++;
+        const isTerminal =
+          roomRes.code === 'ROOM_NOT_FOUND' || roomRes.code === 'STORAGE_CONFIG_ERROR';
+        if (isTerminal || consecutiveFailuresRef.current >= 3) {
+          isNetworkErrorRef.current = true;
+          setErrorMessage(roomRes.error || 'Failed to sync with mission server.');
+          setIsLoading(false);
+        }
         return;
       }
 
@@ -55,13 +72,21 @@ export const RematchLobby: React.FC = () => {
         }
       }
 
-      // Check if new match has already started
+      // Check lifecycle transitions
       if (latestRoom.status === 'ROLE_REVEAL') {
         navigate(`/room/${code}/role-reveal`);
         return;
       }
-
-      // If rematch was cancelled or room returned to completed
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setRematch(null);
+        setErrorMessage(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
       if (latestRoom.status === 'MATCH_COMPLETED') {
         navigate(`/room/${code}/final-results`);
         return;
@@ -76,8 +101,24 @@ export const RematchLobby: React.FC = () => {
         const diffSec = Math.max(0, Math.floor((expMs - now) / 1000));
         setSecondsRemaining(diffSec);
 
-        if (diffSec === 0 && latestRoom.currentRematch.status === 'PENDING') {
-          await GameApiService.getRematchStatus(code);
+        if (
+          diffSec === 0 &&
+          (latestRoom.currentRematch.status === 'PENDING' ||
+            latestRoom.currentRematch.status === 'READY') &&
+          triggeredExpiryRematchIdRef.current !== latestRoom.currentRematch.rematchId
+        ) {
+          triggeredExpiryRematchIdRef.current = latestRoom.currentRematch.rematchId;
+          const statusRes = await GameApiService.getRematchStatus(code);
+          if (!isMountedRef.current) return;
+          if (!statusRes.success) {
+            setErrorMessage(statusRes.error || 'Unable to verify rematch expiration status.');
+          } else if (statusRes.data?.rematch) {
+            setRematch(statusRes.data.rematch);
+            if (statusRes.data.roomStatus === 'MATCH_COMPLETED') {
+              navigate(`/room/${code}/final-results`);
+              return;
+            }
+          }
         }
       } else {
         // No rematch active
@@ -85,16 +126,33 @@ export const RematchLobby: React.FC = () => {
         return;
       }
 
+      consecutiveFailuresRef.current = 0;
+      if (isNetworkErrorRef.current) {
+        isNetworkErrorRef.current = false;
+        setErrorMessage(null);
+      }
       setIsLoading(false);
     } catch {
-      setErrorMessage('Network error synchronizing rematch lobby.');
+      if (!isMountedRef.current) return;
+      consecutiveFailuresRef.current++;
+      if (consecutiveFailuresRef.current >= 3) {
+        isNetworkErrorRef.current = true;
+        setErrorMessage('Network error synchronizing rematch lobby. Please retry.');
+        setIsLoading(false);
+      }
+    } finally {
+      isPollingRef.current = false;
     }
   }, [code, navigate]);
 
   useEffect(() => {
-    fetchLobbyState();
-    const interval = setInterval(fetchLobbyState, 1500);
-    return () => clearInterval(interval);
+    isMountedRef.current = true;
+    void fetchLobbyState();
+    const interval = setInterval(fetchLobbyState, 2000);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
   }, [fetchLobbyState]);
 
   // Countdown ticker
@@ -108,9 +166,11 @@ export const RematchLobby: React.FC = () => {
   const handleRespond = async (response: 'READY' | 'DECLINE') => {
     if (!code || isActionLoading) return;
     setIsActionLoading(true);
+    isNetworkErrorRef.current = false;
     setErrorMessage(null);
 
     const res = await GameApiService.respondRematch(code, response);
+    if (!isMountedRef.current) return;
     setIsActionLoading(false);
 
     if (!res.success) {
@@ -126,9 +186,11 @@ export const RematchLobby: React.FC = () => {
   const handleStartRematch = async () => {
     if (!code || isActionLoading) return;
     setIsActionLoading(true);
+    isNetworkErrorRef.current = false;
     setErrorMessage(null);
 
     const res = await GameApiService.startRematch(code);
+    if (!isMountedRef.current) return;
     setIsActionLoading(false);
 
     if (!res.success) {
@@ -142,12 +204,21 @@ export const RematchLobby: React.FC = () => {
   const handleCancelRematch = async () => {
     if (!code || isActionLoading) return;
     setIsActionLoading(true);
-    await GameApiService.cancelRematch(code);
+    isNetworkErrorRef.current = false;
+    setErrorMessage(null);
+    const res = await GameApiService.cancelRematch(code);
+    if (!isMountedRef.current) return;
     setIsActionLoading(false);
+    if (!res.success) {
+      setErrorMessage(res.error || 'Failed to cancel rematch.');
+      return;
+    }
     navigate(`/room/${code}/final-results`);
   };
 
   const handleLeave = async () => {
+    if (isLeaving) return;
+    setIsLeaving(true);
     if (code) {
       await GameApiService.leaveRoom(code);
     }
@@ -175,15 +246,29 @@ export const RematchLobby: React.FC = () => {
   if (!room || !currentPlayer || !rematch) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
-        <Card variant="interactive" className="p-6 space-y-4 border-agency-danger/40">
-          <AlertTriangle className="w-10 h-10 text-agency-danger mx-auto" />
-          <h2 className="text-xl font-bold text-white">Rematch Invitation Expired</h2>
-          <p className="text-xs text-agency-muted">
+        <Card variant="default" className="p-6 space-y-4 border-agency-warning/40">
+          <AlertTriangle className="w-10 h-10 text-agency-warning mx-auto" />
+          <h2 className="text-xl font-bold text-white">Rematch Lobby Unavailable</h2>
+          <p className="text-xs text-agency-muted leading-relaxed">
             {errorMessage || 'This rematch session is no longer active.'}
           </p>
-          <Button variant="primary" size="md" onClick={() => navigate(code ? `/room/${code}/final-results` : '/')}>
-            RETURN TO DOSSIER
-          </Button>
+          <div className="flex flex-col gap-2 pt-1">
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              onClick={() => {
+                consecutiveFailuresRef.current = 0;
+                setIsLoading(true);
+                void fetchLobbyState();
+              }}
+            >
+              RETRY CONNECTION
+            </Button>
+            <Button variant="primary" size="md" fullWidth onClick={() => navigate(code ? `/room/${code}/final-results` : '/')}>
+              RETURN TO DOSSIER
+            </Button>
+          </div>
         </Card>
       </div>
     );
@@ -224,7 +309,7 @@ export const RematchLobby: React.FC = () => {
       </div>
 
       {/* Expiration Countdown Bar */}
-      <Card variant="interactive" className="p-4 flex items-center justify-between bg-agency-surface/80">
+      <Card variant="interactive" className="p-4 flex flex-wrap items-center justify-between gap-2 bg-agency-surface/80">
         <div className="flex items-center gap-2 text-xs font-mono text-white/90">
           <Clock className="w-4 h-4 text-agency-accent animate-pulse" />
           <span>REMATCH INVITATION EXPIRATION:</span>
@@ -245,7 +330,7 @@ export const RematchLobby: React.FC = () => {
       {/* Previous Match Briefing Card */}
       {room.currentMatch?.finalResults && (
         <Card variant="interactive" className="p-5 border-amber-400/30 bg-gradient-to-r from-agency-surface via-agency-surface/80 to-agency-bg space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-mono font-bold text-amber-400 uppercase">
               <Crown className="w-4 h-4" />
               <span>PREVIOUS MISSION CHAMPION(S)</span>
@@ -285,7 +370,7 @@ export const RematchLobby: React.FC = () => {
 
       {/* Operative Readiness List */}
       <Card variant="interactive" className="p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-agency-border/60 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-agency-border/60 pb-3">
           <div className="text-xs font-mono font-bold text-white uppercase tracking-wider">
             Operative Confirmation Status ({readyCount}/{totalCount} Confirmed)
           </div>
@@ -312,13 +397,13 @@ export const RematchLobby: React.FC = () => {
                       : 'bg-agency-surface border-agency-border'
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-agency-bg border border-agency-border flex items-center justify-center text-xl">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 shrink-0 rounded-lg bg-agency-bg border border-agency-border flex items-center justify-center text-xl">
                     {avatar.symbol}
                   </div>
-                  <div>
-                    <div className="text-sm font-bold text-white flex items-center gap-1.5">
-                      {p.displayName}
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="truncate max-w-[140px] sm:max-w-none">{p.displayName}</span>
                       {isLocal && (
                         <span className="text-[9px] font-mono text-agency-accent bg-agency-accent/20 px-1 py-0.2 rounded border border-agency-accent/30">
                           YOU
@@ -374,17 +459,30 @@ export const RematchLobby: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           {!isLocalReady ? (
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => handleRespond('READY')}
-              isLoading={isActionLoading}
-              leftIcon={<CheckCircle2 className="w-4 h-4" />}
-            >
-              CONFIRM READY
-            </Button>
+            <>
+              <Button
+                variant="primary"
+                size="md"
+                onClick={() => handleRespond('READY')}
+                isLoading={isActionLoading}
+                leftIcon={<CheckCircle2 className="w-4 h-4" />}
+              >
+                CONFIRM READY
+              </Button>
+              {!isLocalDeclined && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => handleRespond('DECLINE')}
+                  isLoading={isActionLoading}
+                  leftIcon={<X className="w-4 h-4" />}
+                >
+                  DECLINE
+                </Button>
+              )}
+            </>
           ) : (
             <Button
               variant="secondary"
@@ -401,6 +499,8 @@ export const RematchLobby: React.FC = () => {
             variant="secondary"
             size="md"
             onClick={handleLeave}
+            isLoading={isLeaving}
+            disabled={isLeaving}
             leftIcon={<ArrowLeft className="w-4 h-4" />}
           >
             LEAVE ROOM
@@ -422,7 +522,7 @@ export const RematchLobby: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-3 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
             <Button
               variant="secondary"
               size="md"

@@ -10,6 +10,7 @@ export type RoomStatus =
   | 'STARTING'
   | 'ROLE_REVEAL'
   | 'DISCUSSION'
+  | 'DUEL_GUESS'
   | 'VOTING'
   | 'ROUND_SUMMARY'
   | 'MATCH_COMPLETED'
@@ -27,6 +28,10 @@ export type TurnPhase = 'ASKING' | 'ANSWERING' | 'COMPLETED';
 export type PlayerActivityStatus = 'ASKING' | 'ANSWERING' | 'WAITING' | 'COMPLETED';
 
 export type VotingStatus = 'ACTIVE' | 'CLOSED' | 'TIE_DISCUSSION' | 'REVOTE' | 'COMPLETED';
+
+export type DuelGuessStatus = 'ACTIVE' | 'COMPLETED';
+
+export type DuelGuessReason = 'CORRECT_GUESS' | 'INCORRECT_GUESS' | 'TIMEOUT' | 'ABSTAINED';
 
 export type VotingOutcomeStatus = 'AGENTS_WIN' | 'IMPOSTER_WIN' | 'TIE';
 
@@ -58,13 +63,13 @@ export interface InternalPlayer extends Player {
 export interface PublicRound {
   roundId: string;
   roundNumber: number;
-  status: 'ROLE_REVEAL' | 'DISCUSSION' | 'VOTING' | 'COMPLETED';
+  status: 'ROLE_REVEAL' | 'DISCUSSION' | 'DUEL_GUESS' | 'VOTING' | 'COMPLETED';
 }
 
 export interface InternalRound {
   roundId: string;
   roundNumber: number;
-  status: 'ROLE_REVEAL' | 'DISCUSSION' | 'VOTING' | 'COMPLETED';
+  status: 'ROLE_REVEAL' | 'DISCUSSION' | 'DUEL_GUESS' | 'VOTING' | 'COMPLETED';
   selectedCategory: string;
   secretWord: string;
   imposterPlayerId: string;
@@ -165,6 +170,35 @@ export interface PublicVotingState {
 export interface InternalVotingState extends PublicVotingState {
   privateVotes: PrivateVote[]; // Authoritative votes kept strictly secret on server
   tieBreakCount: number; // 0 for initial vote, 1 for revote
+}
+
+export interface PublicDuelGuessState {
+  duelGuessId: string;
+  roundId: string;
+  roundNumber: number;
+  status: DuelGuessStatus;
+  hasSubmitted: boolean;
+  submittedAt?: string;
+  startTime: string; // ISO 8601 UTC
+  endTime: string; // ISO 8601 UTC
+  durationSeconds: number;
+  version: number;
+  outcome?: RoundOutcome; // Revealed only when COMPLETED
+  reason?: DuelGuessReason; // Revealed only when COMPLETED
+  revealedImposterId?: string; // Revealed only when COMPLETED
+  revealedGuess?: string | null; // Revealed only when COMPLETED
+  revealedSecretWord?: string; // Revealed only when COMPLETED
+  revealedCategory?: string; // Revealed only when COMPLETED
+}
+
+export interface InternalDuelGuessState extends PublicDuelGuessState {
+  imposterPlayerId: string; // Strictly kept private on server until COMPLETED
+  submittedGuess?: string | null; // Strictly kept private on server until COMPLETED
+}
+
+export interface DuelGuessView extends PublicDuelGuessState {
+  viewerRole: PlayerRole;
+  canSubmitGuess: boolean;
 }
 
 export interface RoundResult {
@@ -301,16 +335,18 @@ export interface Room {
   version: number;
   currentRound?: PublicRound;
   currentDiscussion?: DiscussionState;
+  currentDuelGuess?: PublicDuelGuessState;
   currentVoting?: PublicVotingState;
   currentMatch?: MatchState;
   currentRematch?: RematchState;
   matchHistoryArchive?: ArchivedMatch[];
 }
 
-export interface InternalRoom extends Omit<Room, 'players' | 'currentRound' | 'currentVoting'> {
+export interface InternalRoom extends Omit<Room, 'players' | 'currentRound' | 'currentVoting' | 'currentDuelGuess'> {
   players: InternalPlayer[];
   currentRound?: InternalRound;
   currentDiscussion?: DiscussionState;
+  currentDuelGuess?: InternalDuelGuessState;
   currentVoting?: InternalVotingState;
   currentMatch?: MatchState;
   currentRematch?: RematchState;
@@ -419,6 +455,29 @@ export interface GetDiscussionPayload {
   sessionToken?: string;
 }
 
+export interface StartDuelGuessPayload {
+  action: 'START_DUEL_GUESS';
+  roomCode: string;
+  playerId: string;
+  sessionToken: string;
+}
+
+export interface GetDuelGuessPayload {
+  action: 'GET_DUEL_GUESS';
+  roomCode: string;
+  playerId: string;
+  sessionToken: string;
+}
+
+export interface SubmitDuelGuessPayload {
+  action: 'SUBMIT_DUEL_GUESS';
+  roomCode: string;
+  playerId: string;
+  sessionToken: string;
+  guess?: string;
+  abstain?: boolean;
+}
+
 export interface StartVotingPayload {
   action: 'START_VOTING';
   roomCode: string;
@@ -451,11 +510,15 @@ export interface CloseVotingPayload {
 export interface GetMatchPayload {
   action: 'GET_MATCH';
   roomCode: string;
+  playerId?: string;
+  sessionToken?: string;
 }
 
 export interface GetScoreboardPayload {
   action: 'GET_SCOREBOARD';
   roomCode: string;
+  playerId?: string;
+  sessionToken?: string;
 }
 
 export interface ApplyRoundScoringPayload {
@@ -556,6 +619,8 @@ export interface CloseRoomPayload {
 export interface ExpireRoomPayload {
   action: 'EXPIRE_ROOM';
   roomCode: string;
+  playerId?: string;
+  sessionToken?: string;
   inactivityThresholdHours?: number;
 }
 
@@ -579,6 +644,9 @@ export type GameApiRequest =
   | SubmitAnswerPayload
   | SendChatMessagePayload
   | GetDiscussionPayload
+  | StartDuelGuessPayload
+  | GetDuelGuessPayload
+  | SubmitDuelGuessPayload
   | StartVotingPayload
   | SubmitVotePayload
   | GetVotingPayload

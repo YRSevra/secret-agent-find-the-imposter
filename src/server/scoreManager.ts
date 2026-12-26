@@ -18,7 +18,12 @@ import {
 } from '../types/game';
 import { RoomStorage } from './storage';
 import { createNewRound } from './roleAssignment';
-import { sanitizeRoomForPublic } from './security';
+import {
+  sanitizeMatchForPublic,
+  sanitizeRoomForPublic,
+  sanitizeRoundResultForPublic,
+  tokensMatch,
+} from './security';
 
 export class ScoreManager {
   /**
@@ -71,22 +76,74 @@ export class ScoreManager {
 
       // Authenticate caller
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
-      }
-
-      // Check voting conclusion
-      if (!currentRoom.currentVoting || !currentRoom.currentVoting.result) {
-        return {
-          success: false,
-          error: 'Cannot calculate round points before voting concludes',
-          code: 'VOTING_NOT_CONCLUDED',
-        };
       }
 
       const currentRound = currentRoom.currentRound;
       if (!currentRound) {
         return { success: false, error: 'No active round found for scoring', code: 'ROUND_NOT_FOUND' };
+      }
+
+      // Determine authoritative round outcome from Duel Guess (duel mode) or Voting (classic mode)
+      let isAgentsWin = false;
+      let selectedPlayerId: string | null = null;
+      let votingRes = currentRoom.currentVoting?.result;
+
+      if (currentRoom.gameMode === 'duel') {
+        const duelGuess = currentRoom.currentDuelGuess;
+        if (
+          !duelGuess ||
+          duelGuess.status !== 'COMPLETED' ||
+          (duelGuess.outcome !== 'AGENTS_WIN' && duelGuess.outcome !== 'IMPOSTER_WIN')
+        ) {
+          return {
+            success: false,
+            error: 'Cannot calculate round points before Duel Guess concludes',
+            code: 'DUEL_GUESS_NOT_CONCLUDED',
+          };
+        }
+
+        isAgentsWin = duelGuess.outcome === 'AGENTS_WIN';
+        selectedPlayerId = isAgentsWin ? currentRound.imposterPlayerId : null;
+        votingRes = {
+          votingId: duelGuess.duelGuessId,
+          roundId: duelGuess.roundId,
+          totalEligiblePlayers: currentRoom.players.length,
+          totalVotesSubmitted: duelGuess.hasSubmitted ? 1 : 0,
+          abstentions: duelGuess.reason === 'ABSTAINED' || duelGuess.reason === 'TIMEOUT' ? 1 : 0,
+          voteCounts: {},
+          highestVoteCount: 0,
+          tiedPlayerIds: [],
+          selectedPlayerId,
+          resultStatus: duelGuess.outcome,
+          revealedRole: isAgentsWin ? 'IMPOSTER' : undefined,
+          actualImposterId: currentRound.imposterPlayerId,
+          eliminatedPlayerId: selectedPlayerId,
+        };
+      } else {
+        // Check voting conclusion: require COMPLETED status and a decisive outcome (never TIE / TIE_DISCUSSION)
+        if (
+          !currentRoom.currentVoting ||
+          currentRoom.currentVoting.status !== 'COMPLETED' ||
+          !currentRoom.currentVoting.result ||
+          (currentRoom.currentVoting.result.resultStatus !== 'AGENTS_WIN' &&
+            currentRoom.currentVoting.result.resultStatus !== 'IMPOSTER_WIN')
+        ) {
+          return {
+            success: false,
+            error: 'Cannot calculate round points before voting concludes',
+            code: 'VOTING_NOT_CONCLUDED',
+          };
+        }
+
+        votingRes = currentRoom.currentVoting.result;
+        isAgentsWin = votingRes.resultStatus === 'AGENTS_WIN';
+        selectedPlayerId = votingRes.selectedPlayerId;
       }
 
       // Initialize match state if not yet attached
@@ -102,16 +159,14 @@ export class ScoreManager {
         return {
           success: true,
           data: {
-            match,
-            roundResult: existingResult,
+            match: sanitizeMatchForPublic(match),
+            roundResult: sanitizeRoundResultForPublic(existingResult),
           },
         };
       }
 
       // Calculate round points according to official rules
       const imposterId = currentRound.imposterPlayerId;
-      const votingRes = currentRoom.currentVoting.result;
-      const isAgentsWin = votingRes.resultStatus === 'AGENTS_WIN';
 
       const playerRoundPoints: Record<string, number> = {};
       const updatedCumulative = { ...match.cumulativeScores };
@@ -136,9 +191,9 @@ export class ScoreManager {
         secretWord: currentRound.secretWord,
         category: currentRound.selectedCategory,
         outcome: isAgentsWin ? 'AGENTS_WIN' : 'IMPOSTER_WIN',
-        selectedPlayerId: votingRes.selectedPlayerId,
+        selectedPlayerId,
         playerRoundPoints,
-        votingResult: votingRes,
+        votingResult: votingRes!,
         scoringApplied: true,
         completedAt: new Date().toISOString(),
         votes: currentRoom.currentVoting?.privateVotes
@@ -169,8 +224,8 @@ export class ScoreManager {
         return {
           success: true,
           data: {
-            match: updatedMatch,
-            roundResult,
+            match: sanitizeMatchForPublic(updatedMatch),
+            roundResult: sanitizeRoundResultForPublic(roundResult),
           },
         };
       }
@@ -204,7 +259,11 @@ export class ScoreManager {
 
       // Authenticate caller (Host only)
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
       if (!player.isHost) {
@@ -258,6 +317,7 @@ export class ScoreManager {
         status: 'ROLE_REVEAL',
         currentRound: nextInternalRound,
         currentDiscussion: undefined, // Reset discussion for new round
+        currentDuelGuess: undefined,  // Reset duel guess for new round
         currentVoting: undefined,     // Reset voting for new round
         currentMatch: updatedMatch,
         previousSecretWords: prevWords,
@@ -270,7 +330,7 @@ export class ScoreManager {
           success: true,
           data: {
             room: sanitizeRoomForPublic(updatedRoom),
-            match: updatedMatch,
+            match: sanitizeMatchForPublic(updatedMatch),
           },
         };
       }
@@ -289,19 +349,35 @@ export class ScoreManager {
   static async getMatch(
     payload: GetMatchPayload
   ): Promise<ApiResponse<{ match: MatchState }>> {
-    if (!payload.roomCode) {
-      return { success: false, error: 'Room code is required', code: 'INVALID_PARAMETERS' };
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken
+    ) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
     const { room: currentRoom } = await RoomStorage.getRoom(cleanCode);
-    if (!currentRoom || !currentRoom.currentMatch) {
+    if (!currentRoom) {
+      return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
+    }
+
+    const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
+    if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+    }
+
+    if (!currentRoom.currentMatch) {
       return { success: false, error: 'Match state not found', code: 'MATCH_NOT_FOUND' };
     }
 
     return {
       success: true,
-      data: { match: currentRoom.currentMatch },
+      data: { match: sanitizeMatchForPublic(currentRoom.currentMatch) },
     };
   }
 
@@ -311,13 +387,29 @@ export class ScoreManager {
   static async getScoreboard(
     payload: GetScoreboardPayload
   ): Promise<ApiResponse<{ scoreboard: ScoreboardEntry[] }>> {
-    if (!payload.roomCode) {
-      return { success: false, error: 'Room code is required', code: 'INVALID_PARAMETERS' };
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken
+    ) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
     const { room: currentRoom } = await RoomStorage.getRoom(cleanCode);
-    if (!currentRoom || !currentRoom.currentMatch) {
+    if (!currentRoom) {
+      return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
+    }
+
+    const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
+    if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+    }
+
+    if (!currentRoom.currentMatch) {
       return { success: false, error: 'Match state not found', code: 'MATCH_NOT_FOUND' };
     }
 
@@ -363,7 +455,11 @@ export class ScoreManager {
     }
 
     const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!player || player.sessionToken !== payload.sessionToken) {
+    if (
+      !player ||
+      typeof payload.sessionToken !== 'string' ||
+      !tokensMatch(player.sessionToken, payload.sessionToken)
+    ) {
       return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
 
@@ -381,6 +477,6 @@ export class ScoreManager {
     currentRoom.status = 'MATCH_COMPLETED';
 
     await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
-    return { success: true, data: { match } };
+    return { success: true, data: { match: sanitizeMatchForPublic(match) } };
   }
 }

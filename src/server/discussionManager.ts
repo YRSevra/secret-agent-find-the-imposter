@@ -14,7 +14,7 @@ import {
   Room,
 } from '../types/game';
 import { RoomStorage } from './storage';
-import { sanitizeRoomForPublic } from './security';
+import { sanitizeRoomForPublic, tokensMatch } from './security';
 
 const DISCUSSION_DURATION_SECONDS = 90;
 
@@ -35,17 +35,24 @@ export class DiscussionManager {
   }
 
   /**
-   * Escape and sanitize user chat and question text against HTML injection.
+   * Sanitize user chat, question, and answer text as safe plain text without
+   * double-escaping HTML entities (React JSX automatically escapes text nodes).
+   *
+   * - Normalizes Unicode to NFC so English, Gujarati, Hindi, and combining marks stay intact.
+   * - Strips ASCII control characters.
+   * - Removes <script>/<style> blocks and HTML tag syntax while preserving ordinary
+   *   punctuation such as &, quotes, apostrophes, and math comparisons (e.g. "5 < 10").
    */
   static sanitizeText(input: unknown): string {
     if (typeof input !== 'string') return '';
     return input
-      .trim()
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+      .normalize('NFC')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+      .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+      .trim();
   }
 
   /**
@@ -69,7 +76,11 @@ export class DiscussionManager {
 
       // Authenticate caller is in room
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
+      if (
+        !player ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(player.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -196,7 +207,11 @@ export class DiscussionManager {
 
       // Authenticate author
       const author = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!author || author.sessionToken !== payload.sessionToken) {
+      if (
+        !author ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(author.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -305,7 +320,11 @@ export class DiscussionManager {
 
       // Authenticate answerer
       const answerer = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!answerer || answerer.sessionToken !== payload.sessionToken) {
+      if (
+        !answerer ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(answerer.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -426,7 +445,11 @@ export class DiscussionManager {
 
       // Authenticate sender
       const sender = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!sender || sender.sessionToken !== payload.sessionToken) {
+      if (
+        !sender ||
+        typeof payload.sessionToken !== 'string' ||
+        !tokensMatch(sender.sessionToken, payload.sessionToken)
+      ) {
         return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
       }
 
@@ -479,30 +502,52 @@ export class DiscussionManager {
   static async getDiscussion(
     payload: GetDiscussionPayload
   ): Promise<ApiResponse<{ discussion: DiscussionState }>> {
-    if (!payload.roomCode) {
-      return { success: false, error: 'Room code is required', code: 'INVALID_PARAMETERS' };
+    if (
+      typeof payload.roomCode !== 'string' ||
+      typeof payload.playerId !== 'string' ||
+      typeof payload.sessionToken !== 'string' ||
+      !payload.roomCode.trim() ||
+      !payload.playerId.trim() ||
+      !payload.sessionToken
+    ) {
+      return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
     const cleanCode = payload.roomCode.trim().toUpperCase();
 
-    const { room: currentRoom, version } = await RoomStorage.getRoom(cleanCode);
-    if (!currentRoom || !currentRoom.currentDiscussion) {
-      return { success: false, error: 'Discussion state not found', code: 'DISCUSSION_NOT_FOUND' };
-    }
+    let retries = 0;
+    while (retries < 3) {
+      retries++;
+      const { room: currentRoom, version } = await RoomStorage.getRoom(cleanCode);
+      if (!currentRoom) {
+        return { success: false, error: `Room ${cleanCode} not found`, code: 'ROOM_NOT_FOUND' };
+      }
 
-    // Authenticate caller if credentials provided
-    if (payload.playerId || payload.sessionToken) {
+      // Authenticate caller membership before returning discussion data
       const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-      if (!player || player.sessionToken !== payload.sessionToken) {
-        return { success: false, error: 'Player session not found in room', code: 'UNAUTHORIZED' };
+      if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
+        return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
+      }
+
+      if (!currentRoom.currentDiscussion) {
+        return { success: false, error: 'Discussion state not found', code: 'DISCUSSION_NOT_FOUND' };
+      }
+
+      const disc = currentRoom.currentDiscussion;
+      const expired = this.checkExpiry(disc);
+      if (!expired) {
+        return { success: true, data: { discussion: disc } };
+      }
+
+      const saveResult = await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
+      if (saveResult.success) {
+        return { success: true, data: { discussion: disc } };
       }
     }
 
-    const disc = currentRoom.currentDiscussion;
-    const expired = this.checkExpiry(disc);
-    if (expired) {
-      await RoomStorage.saveRoom(currentRoom, { expectedVersion: version });
-    }
-
-    return { success: true, data: { discussion: disc } };
+    return {
+      success: false,
+      error: 'Concurrency conflict updating discussion state. Please retry.',
+      code: 'CONCURRENT_CONFLICT',
+    };
   }
 }

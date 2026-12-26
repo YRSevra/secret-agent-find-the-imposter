@@ -328,6 +328,7 @@ async function runPhase4Tests() {
       ...syncRoom.room,
       players: [],
       currentRound: undefined,
+      currentDuelGuess: undefined,
       currentVoting: undefined,
     },
     { expectedVersion: 999 } // Mismatched version

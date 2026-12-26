@@ -16,6 +16,7 @@ export default {
           accent: '#00FF88',     // Classified neon green
           accentGlow: 'rgba(0, 255, 136, 0.25)',
           warning: '#EF4444',    // Muted red
+          danger: '#EF4444',     // Semantic danger red (matches warning)
           amber: '#F59E0B',      // Warning amber
           border: '#1E293B',     // Subtle dark slate border
           borderLight: '#334155',// Lighter slate border for interactive states
@@ -41,11 +42,17 @@ export default {
       animation: {
         'pulse-slow': 'pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite',
         'radar-spin': 'radarSpin 8s linear infinite',
+        'spin-slow': 'spin 6s linear infinite',
+        'fade-in': 'fadeIn 0.25s ease-out',
       },
       keyframes: {
         radarSpin: {
           'from': { transform: 'rotate(0deg)' },
           'to': { transform: 'rotate(360deg)' },
+        },
+        fadeIn: {
+          'from': { opacity: '0' },
+          'to': { opacity: '1' },
         },
       },
     },

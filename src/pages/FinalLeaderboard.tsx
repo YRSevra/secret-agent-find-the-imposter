@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Room,
@@ -41,11 +41,19 @@ export const FinalLeaderboard: React.FC = () => {
 
   const [isRequestingRematch, setIsRequestingRematch] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [dismissedRematchStatus, setDismissedRematchStatus] = useState<string | null>(null);
+
+  const isMountedRef = useRef<boolean>(true);
+  const isPollingRef = useRef<boolean>(false);
+  const loadedFinalMatchIdRef = useRef<string | null>(null);
 
   const fetchResults = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
     try {
       const roomRes = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!roomRes.success || !roomRes.data) {
         setError(roomRes.error || 'Failed to connect to room server.');
         setIsLoading(false);
@@ -60,6 +68,16 @@ export const FinalLeaderboard: React.FC = () => {
         navigate(`/room/${code}/role-reveal`);
         return;
       }
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setFinalResults(null);
+        setError(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
 
       const local = GameApiService.getLocalPlayerFromRoom(latestRoom);
       if (local) {
@@ -72,13 +90,16 @@ export const FinalLeaderboard: React.FC = () => {
         }
       }
 
-      // Fetch final match results
-      const resultsRes = await GameApiService.getFinalResults(code);
-      if (resultsRes.success && resultsRes.data) {
-        setFinalResults(resultsRes.data.finalResults);
-      } else {
-        // If not completed yet or scoring still finalizing, try completing match
-        if (resultsRes.code === 'MATCH_INCOMPLETE') {
+      // Fetch immutable final match results once per matchId (avoid redundant polling)
+      const currentMatchId = latestRoom.currentMatch?.matchId ?? null;
+      if (!currentMatchId || loadedFinalMatchIdRef.current !== currentMatchId) {
+        const resultsRes = await GameApiService.getFinalResults(code);
+        if (!isMountedRef.current) return;
+        if (resultsRes.success && resultsRes.data) {
+          loadedFinalMatchIdRef.current = resultsRes.data.finalResults.matchId;
+          setFinalResults(resultsRes.data.finalResults);
+          setError(null);
+        } else if (resultsRes.code === 'MATCH_INCOMPLETE') {
           setError('Match is still in progress. Return to Round Summary to conclude Round 3.');
         } else {
           setError(resultsRes.error || 'Unable to retrieve finalized match leaderboard.');
@@ -86,21 +107,29 @@ export const FinalLeaderboard: React.FC = () => {
       }
       setIsLoading(false);
     } catch {
+      if (!isMountedRef.current) return;
       setError('Network communication failure while retrieving final dossier.');
       setIsLoading(false);
+    } finally {
+      isPollingRef.current = false;
     }
   }, [code, navigate]);
 
   useEffect(() => {
-    fetchResults();
+    isMountedRef.current = true;
+    void fetchResults();
     const interval = setInterval(fetchResults, 2000);
-    return () => clearInterval(interval);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
   }, [fetchResults]);
 
   const handleRequestRematch = async () => {
     if (!code || isRequestingRematch) return;
     setIsRequestingRematch(true);
     const res = await GameApiService.requestRematch(code);
+    if (!isMountedRef.current) return;
     setIsRequestingRematch(false);
 
     if (res.success) {
@@ -186,7 +215,7 @@ export const FinalLeaderboard: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant="neutral" size="md">
             ROOM // {code?.toUpperCase()}
           </Badge>
@@ -195,6 +224,33 @@ export const FinalLeaderboard: React.FC = () => {
           </Badge>
         </div>
       </div>
+
+      {/* Rematch Cancelled / Expired Status Notice */}
+      {room.currentRematch &&
+        (room.currentRematch.status === 'CANCELLED' || room.currentRematch.status === 'EXPIRED') &&
+        dismissedRematchStatus !== `${room.currentRematch.rematchId}_${room.currentRematch.status}` && (
+          <div className="p-3.5 rounded-xl bg-agency-amber/10 border border-agency-amber/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs font-mono text-agency-amber">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                {room.currentRematch.status === 'CANCELLED'
+                  ? 'The previous rematch invitation was cancelled. You can review the dossier or request a new rematch.'
+                  : 'The previous rematch invitation expired before launch. The host can issue a new rematch request.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setDismissedRematchStatus(
+                  `${room.currentRematch!.rematchId}_${room.currentRematch!.status}`
+                )
+              }
+              className="underline hover:text-white shrink-0"
+            >
+              DISMISS
+            </button>
+          </div>
+        )}
 
       {/* Hero Victory Banner / Overall Champion Showcase */}
       <Card
@@ -334,7 +390,7 @@ export const FinalLeaderboard: React.FC = () => {
 
       {/* Complete Final Leaderboard Table */}
       <Card variant="interactive" className="p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-agency-border/60 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-agency-border/60 pb-3">
           <div className="flex items-center gap-2">
             <Trophy className="w-4 h-4 text-agency-accent" />
             <h2 className="text-sm font-mono font-bold text-white tracking-widest uppercase">
@@ -666,7 +722,7 @@ export const FinalLeaderboard: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
           {showLeaveConfirm ? (
-            <div className="flex items-center gap-2 p-1 bg-agency-danger/10 border border-agency-danger/30 rounded-lg">
+            <div className="flex flex-wrap items-center gap-2 p-1 bg-agency-danger/10 border border-agency-danger/30 rounded-lg">
               <span className="text-[11px] font-mono text-agency-danger px-2">Leave mission?</span>
               <Button variant="danger" size="sm" onClick={handleLeave}>
                 CONFIRM LEAVE
@@ -755,10 +811,10 @@ const PodiumCard: React.FC<PodiumCardProps> = ({
         {isGold && <Crown className="w-4 h-4 text-amber-400" />}
       </div>
 
-      <div className="flex flex-col items-center text-center space-y-1">
+      <div className="flex flex-col items-center text-center space-y-1 w-full min-w-0">
         <div className="text-3xl sm:text-4xl">{avatar.symbol}</div>
-        <div className="text-sm font-bold text-white flex items-center gap-1">
-          {entry.displayName}
+        <div className="text-sm font-bold text-white flex flex-wrap items-center justify-center gap-1 max-w-full">
+          <span className="truncate max-w-full">{entry.displayName}</span>
           {isCurrentPlayer && (
             <span className="text-[9px] bg-agency-accent/20 text-agency-accent px-1 rounded font-mono">
               YOU

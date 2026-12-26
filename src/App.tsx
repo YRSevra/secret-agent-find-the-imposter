@@ -1,5 +1,11 @@
-import React, { useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import {
+  BrowserRouter,
+  HashRouter,
+  Routes,
+  Route,
+  Navigate,
+} from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { Home } from './pages/Home';
@@ -7,14 +13,46 @@ import { HowToPlay } from './pages/HowToPlay';
 import { RoomConnection } from './pages/RoomConnection';
 import { RoleReveal } from './pages/RoleReveal';
 import { Discussion } from './pages/Discussion';
+import { DuelGuess } from './pages/DuelGuess';
 import { Voting } from './pages/Voting';
 import { RoundSummary } from './pages/RoundSummary';
 import { FinalLeaderboard } from './pages/FinalLeaderboard';
 import { RematchLobby } from './pages/RematchLobby';
 import { RoomAccessModal } from './components/preview/RoomAccessModal';
+import {
+  initializePlaygamaBridge,
+  notifyGameReady,
+  reportLoadingProgress,
+} from './services/playgamaBridge';
+
+const Router = import.meta.env.VITE_ROUTER_MODE === 'hash' ? HashRouter : BrowserRouter;
 
 export const App: React.FC = () => {
   const [isGlobalModalOpen, setIsGlobalModalOpen] = useState(false);
+
+  // Initialize Playgama Bridge safely (single-flight & StrictMode-safe).
+  // Standalone browser mode proceeds immediately without waiting on any external SDK.
+  useEffect(() => {
+    let active = true;
+    let rafId = 0;
+
+    void initializePlaygamaBridge().then((bridgeStatus) => {
+      if (!active || bridgeStatus !== 'initialized') return;
+      reportLoadingProgress(100);
+      rafId = requestAnimationFrame(() => {
+        if (active) {
+          void notifyGameReady();
+        }
+      });
+    });
+
+    return () => {
+      active = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, []);
 
   return (
     <Router>
@@ -30,6 +68,7 @@ export const App: React.FC = () => {
             <Route path="/room/:code" element={<RoomConnection />} />
             <Route path="/room/:code/role-reveal" element={<RoleReveal />} />
             <Route path="/room/:code/discussion" element={<Discussion />} />
+            <Route path="/room/:code/duel-guess" element={<DuelGuess />} />
             <Route path="/room/:code/voting" element={<Voting />} />
             <Route path="/room/:code/round-summary" element={<RoundSummary />} />
             <Route path="/room/:code/final-results" element={<FinalLeaderboard />} />

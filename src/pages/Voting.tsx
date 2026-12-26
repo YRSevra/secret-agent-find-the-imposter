@@ -53,21 +53,77 @@ export const Voting: React.FC = () => {
   // Authoritative countdown timer state
   const [remainingSeconds, setRemainingSeconds] = useState<number>(60);
 
+  const isMountedRef = useRef<boolean>(true);
+  const isPollingRef = useRef<boolean>(false);
+  const loadedRoleRoundRef = useRef<number | null>(null);
+  const lastVotingIdRef = useRef<string | null>(null);
   const lastVotingVersionRef = useRef<number>(-1);
+  const lastVotingStatusRef = useRef<PublicVotingState['status'] | null>(null);
+  const lastVotingRoundIdRef = useRef<string | null>(null);
+  const lastIsRevoteRef = useRef<boolean>(false);
   const consecutiveFailuresRef = useRef<number>(0);
+  const isNetworkErrorRef = useRef<boolean>(false);
+  const triggeredExpiryVotingIdRef = useRef<string | null>(null);
+
+  const applyVotingState = useCallback((vState: PublicVotingState) => {
+    // Prevent a stale in-flight response from regressing a revote back to the initial vote in the same round
+    if (
+      lastIsRevoteRef.current &&
+      !vState.isRevote &&
+      lastVotingRoundIdRef.current === vState.roundId
+    ) {
+      return;
+    }
+
+    const isNewSession = vState.votingId !== lastVotingIdRef.current;
+    const isNewerVersion =
+      vState.version > lastVotingVersionRef.current ||
+      vState.status !== lastVotingStatusRef.current;
+
+    if (!isNewSession && !isNewerVersion) {
+      return;
+    }
+
+    // Clear previous selection/modal when transitioning into a new ballot (e.g., TIE_DISCUSSION -> REVOTE)
+    if (isNewSession && lastVotingIdRef.current !== null) {
+      setSelectedTargetId(null);
+      setIsConfirmModalOpen(false);
+    }
+
+    lastVotingIdRef.current = vState.votingId;
+    lastVotingVersionRef.current = vState.version;
+    lastVotingStatusRef.current = vState.status;
+    lastVotingRoundIdRef.current = vState.roundId;
+    lastIsRevoteRef.current = vState.isRevote;
+    setVoting(vState);
+  }, []);
 
   const fetchVotingState = useCallback(async () => {
-    if (!code) return;
+    if (!code || isPollingRef.current) return;
+    isPollingRef.current = true;
+
     try {
       const res = await GameApiService.getRoom(code);
+      if (!isMountedRef.current) return;
+
       if (!res.success || !res.data) {
         consecutiveFailuresRef.current++;
-        if (consecutiveFailuresRef.current >= 3) setNetworkStatus('error');
+        const isTerminal =
+          res.code === 'ROOM_NOT_FOUND' || res.code === 'STORAGE_CONFIG_ERROR';
+
+        if (isTerminal || consecutiveFailuresRef.current >= 3) {
+          setNetworkStatus('error');
+          isNetworkErrorRef.current = true;
+          setActionError(
+            res.error || 'Unable to synchronize with voting server. Retrying...'
+          );
+          setIsLoading(false);
+        } else {
+          setNetworkStatus('reconnecting');
+        }
         return;
       }
 
-      setNetworkStatus('connected');
-      consecutiveFailuresRef.current = 0;
       const latestRoom = res.data.room;
       setRoom(latestRoom);
 
@@ -83,52 +139,126 @@ export const Voting: React.FC = () => {
         }
       }
 
-      // If room transitioned to round summary or match completed, navigate
+      // If room transitioned to Duel Guess, round summary, or match completed, navigate
+      if (latestRoom.status === 'DUEL_GUESS') {
+        navigate(`/room/${code}/duel-guess`);
+        return;
+      }
       if (latestRoom.status === 'ROUND_SUMMARY' || latestRoom.status === 'MATCH_COMPLETED') {
         navigate(`/room/${code}/round-summary`);
         return;
       }
-
-      // Synchronize voting state
-      if (latestRoom.currentVoting) {
-        const vState = latestRoom.currentVoting;
-        if (vState.version !== lastVotingVersionRef.current) {
-          lastVotingVersionRef.current = vState.version;
-          setVoting(vState);
-        }
-      } else if (latestRoom.status === 'DISCUSSION') {
-        // If room is still in discussion, navigate back
-        navigate(`/room/${code}/discussion`);
+      if (latestRoom.status === 'REMATCH_PENDING' || latestRoom.status === 'REMATCH_READY') {
+        navigate(`/room/${code}/rematch`);
         return;
+      }
+      if (latestRoom.status === 'ROLE_REVEAL') {
+        navigate(`/room/${code}/role-reveal`);
+        return;
+      }
+      if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
+        setRoom(null);
+        setActionError(
+          latestRoom.status === 'CLOSED'
+            ? 'This mission room has been closed by the host.'
+            : 'This mission room has expired due to inactivity.'
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      if (!latestRoom.currentVoting) {
+        if (latestRoom.status === 'DISCUSSION') {
+          // If room is still in discussion, navigate back
+          navigate(`/room/${code}/discussion`);
+          return;
+        }
+        setNetworkStatus('connected');
+        consecutiveFailuresRef.current = 0;
+        if (isNetworkErrorRef.current) {
+          isNetworkErrorRef.current = false;
+          setActionError(null);
+        }
+        setIsLoading(false);
+        return;
+      }
+
+      // Authoritative voting sync: triggers server-side timer expiration and TIE_DISCUSSION -> REVOTE
+      const votingRes = await GameApiService.getVoting(code);
+      if (!isMountedRef.current) return;
+
+      if (!votingRes.success || !votingRes.data) {
+        consecutiveFailuresRef.current++;
+        if (votingRes.code === 'VOTING_NOT_FOUND' || votingRes.code === 'UNAUTHORIZED') {
+          setNetworkStatus('error');
+          isNetworkErrorRef.current = true;
+          setActionError(votingRes.error || 'Unable to access active voting session.');
+          setIsLoading(false);
+          return;
+        }
+
+        // Keep existing valid voting state during temporary network issues so UI never freezes
+        setNetworkStatus(consecutiveFailuresRef.current >= 3 ? 'error' : 'reconnecting');
+        if (lastVotingIdRef.current === null && latestRoom.currentVoting) {
+          applyVotingState(latestRoom.currentVoting);
+        }
+        if (consecutiveFailuresRef.current >= 3) {
+          isNetworkErrorRef.current = true;
+          setActionError(
+            votingRes.error || 'Temporary connection issue syncing ballots. Retrying...'
+          );
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      consecutiveFailuresRef.current = 0;
+      setNetworkStatus('connected');
+      if (isNetworkErrorRef.current) {
+        isNetworkErrorRef.current = false;
+        setActionError(null);
+      }
+
+      applyVotingState(votingRes.data.voting);
+
+      // Recover viewer's private role & permitted secret word once per round (safe after refresh)
+      const roundNum = votingRes.data.voting.roundNumber;
+      if (loadedRoleRoundRef.current !== roundNum) {
+        const rRes = await GameApiService.getMyRole(code);
+        if (!isMountedRef.current) return;
+        if (rRes.success && rRes.data) {
+          loadedRoleRoundRef.current = rRes.data.roundNumber;
+          setRoleData(rRes.data);
+        }
       }
 
       setIsLoading(false);
     } catch {
+      if (!isMountedRef.current) return;
       consecutiveFailuresRef.current++;
       setNetworkStatus(consecutiveFailuresRef.current >= 3 ? 'error' : 'reconnecting');
-    }
-  }, [code, navigate]);
-
-  // Initial load: fetch role & voting
-  useEffect(() => {
-    const init = async () => {
-      if (!code) return;
-      try {
-        const rRes = await GameApiService.getMyRole(code);
-        if (rRes.success && rRes.data) {
-          setRoleData(rRes.data);
-        }
-      } catch {
-        // Continue even if role retrieval is pending
+      if (consecutiveFailuresRef.current >= 3) {
+        isNetworkErrorRef.current = true;
+        setActionError('Network interruption syncing voting state. Retrying...');
+        setIsLoading(false);
       }
-      await fetchVotingState();
-    };
-    init();
+    } finally {
+      isPollingRef.current = false;
+    }
+  }, [code, navigate, applyVotingState]);
+
+  // Initial load: recover room route, voting state & role
+  useEffect(() => {
+    isMountedRef.current = true;
+    void fetchVotingState();
 
     // 2-second polling loop
     const interval = setInterval(fetchVotingState, 2000);
-    return () => clearInterval(interval);
-  }, [code, fetchVotingState]);
+    return () => {
+      isMountedRef.current = false;
+      clearInterval(interval);
+    };
+  }, [fetchVotingState]);
 
   // Synchronized countdown ticker based on server endTime
   useEffect(() => {
@@ -139,20 +269,35 @@ export const Voting: React.FC = () => {
       const nowMs = Date.now();
       const diffSec = Math.max(0, Math.ceil((endMs - nowMs) / 1000));
       setRemainingSeconds(diffSec);
+
+      // Promptly ask the server to resolve expiry / TIE_DISCUSSION -> REVOTE once per voting session
+      if (
+        diffSec === 0 &&
+        (voting.status === 'ACTIVE' ||
+          voting.status === 'REVOTE' ||
+          voting.status === 'TIE_DISCUSSION') &&
+        triggeredExpiryVotingIdRef.current !== voting.votingId
+      ) {
+        triggeredExpiryVotingIdRef.current = voting.votingId;
+        void fetchVotingState();
+      }
     };
 
     updateTimer();
     const timerInterval = setInterval(updateTimer, 500);
     return () => clearInterval(timerInterval);
-  }, [voting]);
+  }, [voting, fetchVotingState]);
 
   // Submit selected suspect vote
   const handleConfirmVote = async () => {
     if (!code || !selectedTargetId || isSubmittingVote) return;
     setIsSubmittingVote(true);
+    isNetworkErrorRef.current = false;
     setActionError(null);
 
     const res = await GameApiService.submitVote(code, selectedTargetId);
+    if (!isMountedRef.current) return;
+
     setIsSubmittingVote(false);
     setIsConfirmModalOpen(false);
 
@@ -161,8 +306,7 @@ export const Voting: React.FC = () => {
       return;
     }
 
-    setVoting(res.data.voting);
-    lastVotingVersionRef.current = res.data.voting.version;
+    applyVotingState(res.data.voting);
   };
 
   const handleProceedToSummary = async () => {
@@ -173,8 +317,10 @@ export const Voting: React.FC = () => {
     } catch {
       // Continue even if already applied
     } finally {
-      setIsApplyingScores(false);
-      navigate(`/room/${code}/round-summary`);
+      if (isMountedRef.current) {
+        setIsApplyingScores(false);
+        navigate(`/room/${code}/round-summary`);
+      }
     }
   };
 
@@ -725,13 +871,13 @@ export const Voting: React.FC = () => {
                     key={targetId}
                     className="p-3 bg-agency-surface rounded-xl border border-agency-border space-y-2"
                   >
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <div className="flex items-center gap-2">
-                        <span className="text-lg">{av.symbol}</span>
-                        <span className="font-bold text-white">{targetPlayer.displayName}</span>
-                        <span className="text-agency-muted text-[10px]">({av.codename})</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-lg shrink-0">{av.symbol}</span>
+                        <span className="font-bold text-white truncate max-w-[160px] sm:max-w-none">{targetPlayer.displayName}</span>
+                        <span className="text-agency-muted text-[10px] shrink-0">({av.codename})</span>
                       </div>
-                      <span className="font-bold text-agency-accent">
+                      <span className="font-bold text-agency-accent shrink-0">
                         {count} {count === 1 ? 'VOTE' : 'VOTES'} ({percent}%)
                       </span>
                     </div>
@@ -763,7 +909,7 @@ export const Voting: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <Button variant="secondary" size="sm" onClick={handleLeave} leftIcon={<ArrowLeft className="w-4 h-4" />}>
                 LEAVE
               </Button>

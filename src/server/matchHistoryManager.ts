@@ -12,6 +12,7 @@ import {
 } from '../types/game';
 import { RoomStorage } from './storage';
 import { FinalResultsManager } from './finalResultsManager';
+import { sanitizeArchivedMatchForPublic, tokensMatch } from './security';
 
 export class MatchHistoryManager {
   /**
@@ -84,14 +85,14 @@ export class MatchHistoryManager {
 
     // Authenticate caller membership
     const player = currentRoom.players.find((p) => p.playerId === payload.playerId);
-    if (!player || player.sessionToken !== payload.sessionToken) {
+    if (!player || !tokensMatch(player.sessionToken, payload.sessionToken)) {
       return { success: false, error: 'Unauthorized operative credentials', code: 'UNAUTHORIZED' };
     }
 
     return {
       success: true,
       data: {
-        archive: currentRoom.matchHistoryArchive || [],
+        archive: (currentRoom.matchHistoryArchive || []).map(sanitizeArchivedMatchForPublic),
       },
     };
   }

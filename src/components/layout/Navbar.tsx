@@ -29,7 +29,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
           >
             <div className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-agency-surface border border-agency-border flex items-center justify-center overflow-hidden group-hover:border-agency-accent/60 transition-colors shadow-inner">
               <img
-                src="/logo.svg"
+                src={`${import.meta.env.BASE_URL}logo.svg`}
                 alt="Secret Agent Logo"
                 className="w-7 h-7 sm:w-8 sm:h-8 transform group-hover:scale-105 transition-transform"
               />

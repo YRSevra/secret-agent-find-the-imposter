@@ -19,6 +19,7 @@ import { RoundSummary } from './pages/RoundSummary';
 import { FinalLeaderboard } from './pages/FinalLeaderboard';
 import { RematchLobby } from './pages/RematchLobby';
 import { RoomAccessModal } from './components/preview/RoomAccessModal';
+import { RouteAudioSync } from './components/audio/RouteAudioSync';
 import {
   initializePlaygamaBridge,
   notifyGameReady,
@@ -56,6 +57,7 @@ export const App: React.FC = () => {
 
   return (
     <Router>
+      <RouteAudioSync />
       <div className="min-h-screen bg-agency-bg text-agency-text flex flex-col font-sans selection:bg-agency-accent selection:text-agency-dark">
         {/* Global Navigation Bar */}
         <Navbar onPlayClick={() => setIsGlobalModalOpen(true)} />

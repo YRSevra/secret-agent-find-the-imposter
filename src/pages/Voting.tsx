@@ -7,6 +7,7 @@ import {
   RoleRevealData,
 } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { audioEngine } from '../services/audioEngine';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -306,7 +307,13 @@ export const Voting: React.FC = () => {
       return;
     }
 
+    audioEngine.playSfx('voteConfirm');
     applyVotingState(res.data.voting);
+    if (res.data.voting.status === 'COMPLETED' && res.data.voting.result) {
+      audioEngine.playSfx(
+        res.data.voting.result.resultStatus === 'AGENTS_WIN' ? 'correctImposter' : 'wrongElimination'
+      );
+    }
   };
 
   const handleProceedToSummary = async () => {
@@ -314,6 +321,7 @@ export const Voting: React.FC = () => {
     setIsApplyingScores(true);
     try {
       await GameApiService.applyRoundScoring(code);
+      audioEngine.playSfx('roundTransition');
     } catch {
       // Continue even if already applied
     } finally {

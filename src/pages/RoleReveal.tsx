@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Room, Player, RoleRevealData } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { audioEngine } from '../services/audioEngine';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -119,6 +120,7 @@ export const RoleReveal: React.FC = () => {
 
         loadedRoleRoundRef.current = roleRes.data.roundNumber;
         setRoleData(roleRes.data);
+        audioEngine.playSfx('roleReveal');
       }
 
       setIsLoading(false);

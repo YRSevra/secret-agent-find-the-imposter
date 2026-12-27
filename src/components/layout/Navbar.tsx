@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, X, Shield, Radio, HelpCircle, Play } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { AudioControl } from '../audio/AudioControl';
 
 interface NavbarProps {
   onPlayClick?: () => void;
@@ -25,27 +26,27 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
           {/* Logo & Branding */}
           <Link
             to="/"
-            className="flex items-center gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-agency-accent rounded-lg"
+            className="flex items-center gap-2 sm:gap-3 group focus:outline-none focus-visible:ring-2 focus-visible:ring-agency-accent rounded-lg min-w-0"
           >
-            <div className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-agency-surface border border-agency-border flex items-center justify-center overflow-hidden group-hover:border-agency-accent/60 transition-colors shadow-inner">
+            <div className="relative w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-agency-surface border border-agency-border flex items-center justify-center overflow-hidden group-hover:border-agency-accent/60 transition-colors shadow-inner shrink-0">
               <img
                 src={`${import.meta.env.BASE_URL}logo.svg`}
                 alt="Secret Agent Logo"
-                className="w-7 h-7 sm:w-8 sm:h-8 transform group-hover:scale-105 transition-transform"
+                className="w-6 h-6 sm:w-8 sm:h-8 transform group-hover:scale-105 transition-transform"
               />
               <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-agency-accent shadow-[0_0_6px_#00FF88]" />
             </div>
 
-            <div className="flex flex-col">
+            <div className="flex flex-col min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-mono text-sm sm:text-base font-extrabold tracking-widest text-white group-hover:text-agency-accent transition-colors">
+                <span className="font-mono text-xs sm:text-base font-extrabold tracking-wider sm:tracking-widest text-white group-hover:text-agency-accent transition-colors truncate">
                   SECRET AGENT
                 </span>
                 <span className="hidden sm:inline-block text-[9px] font-mono tracking-widest px-1.5 py-0.5 rounded bg-agency-surface border border-agency-border text-agency-muted">
-                  V0.2
+                  V0.3
                 </span>
               </div>
-              <span className="text-[10px] sm:text-xs font-mono tracking-wider text-agency-muted group-hover:text-agency-muted/80">
+              <span className="text-[9px] sm:text-xs font-mono tracking-wider text-agency-muted group-hover:text-agency-muted/80 truncate">
                 FIND THE IMPOSTER
               </span>
             </div>
@@ -77,8 +78,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
             </a>
           </nav>
 
-          {/* Action CTA & Mobile Hamburger */}
-          <div className="flex items-center gap-3">
+          {/* Action CTA, Audio Control & Mobile Hamburger */}
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <AudioControl />
             <Button
               variant="primary"
               size="sm"
@@ -86,7 +88,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
               onClick={onPlayClick}
               className="shadow-glow-sm text-xs"
             >
-              DEPLOY NOW
+              <span className="hidden sm:inline">DEPLOY NOW</span>
+              <span className="sm:hidden">PLAY</span>
             </Button>
 
             {/* Mobile menu button */}

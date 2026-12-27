@@ -4,6 +4,7 @@ import { GameInformation } from '../components/sections/GameInformation';
 import { Features } from '../components/sections/Features';
 import { HowItWorks } from '../components/sections/HowItWorks';
 import { ScreenFoundationShowcase } from '../components/preview/ScreenFoundationShowcase';
+import { AndroidDownloadSection } from '../components/sections/AndroidDownloadSection';
 import { RoomAccessModal } from '../components/preview/RoomAccessModal';
 
 export const Home: React.FC = () => {
@@ -15,6 +16,7 @@ export const Home: React.FC = () => {
       <GameInformation />
       <Features />
       <HowItWorks />
+      <AndroidDownloadSection />
       <ScreenFoundationShowcase />
 
       {/* Room Access Preview Modal */}

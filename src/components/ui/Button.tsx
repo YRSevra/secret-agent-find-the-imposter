@@ -1,5 +1,6 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
+import { audioEngine } from '../../services/audioEngine';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'danger' | 'outline' | 'ghost';
@@ -46,11 +47,19 @@ export const Button: React.FC<ButtonProps> = ({
 
   const widthStyle = fullWidth ? 'w-full' : '';
 
+  const handleClick: React.MouseEventHandler<HTMLButtonElement> = (e) => {
+    if (!disabled && !isLoading) {
+      audioEngine.playSfx('click');
+    }
+    props.onClick?.(e);
+  };
+
   return (
     <button
       className={`${baseStyles} ${sizeStyles[size]} ${variantStyles[variant]} ${widthStyle} ${className}`}
       disabled={disabled || isLoading}
       {...props}
+      onClick={handleClick}
     >
       {isLoading ? (
         <>

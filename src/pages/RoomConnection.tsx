@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Room, Player } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { audioEngine } from '../services/audioEngine';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -38,6 +39,7 @@ export const RoomConnection: React.FC = () => {
   const [isUpdatingReady, setIsUpdatingReady] = useState(false);
   const [isStartingGame, setIsStartingGame] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [networkStatus, setNetworkStatus] = useState<'connected' | 'reconnecting' | 'error'>('connected');
   const [copied, setCopied] = useState(false);
@@ -48,6 +50,7 @@ export const RoomConnection: React.FC = () => {
   const isMountedRef = useRef<boolean>(true);
   const isPollingRef = useRef<boolean>(false);
   const lastVersionRef = useRef<number>(-1);
+  const lastPlayerCountRef = useRef<number>(-1);
   const consecutiveFailuresRef = useRef<number>(0);
 
   const fetchRoomState = useCallback(async () => {
@@ -76,6 +79,7 @@ export const RoomConnection: React.FC = () => {
 
       // When room transitions out of waiting lobby, automatically route operatives to the active phase
       if (latestRoom.status === 'ROLE_REVEAL') {
+        audioEngine.playSfx('gameStart');
         navigate(`/room/${code}/role-reveal`);
         return;
       }
@@ -117,6 +121,14 @@ export const RoomConnection: React.FC = () => {
       // Only update room state if version changed or initial load
       if (latestRoom.version !== lastVersionRef.current || lastVersionRef.current === -1) {
         lastVersionRef.current = latestRoom.version;
+        if (lastPlayerCountRef.current !== -1) {
+          if (latestRoom.players.length > lastPlayerCountRef.current) {
+            audioEngine.playSfx('playerJoin');
+          } else if (latestRoom.players.length < lastPlayerCountRef.current) {
+            audioEngine.playSfx('playerLeave');
+          }
+        }
+        lastPlayerCountRef.current = latestRoom.players.length;
         setRoom(latestRoom);
 
         // Synchronize current local player
@@ -228,6 +240,7 @@ export const RoomConnection: React.FC = () => {
 
     setRoom(res.data.room);
     lastVersionRef.current = res.data.room.version;
+    audioEngine.playSfx('select');
     const updatedLocal = res.data.room.players.find((p) => p.playerId === currentPlayer.playerId);
     if (updatedLocal) setCurrentPlayer(updatedLocal);
   };
@@ -248,6 +261,7 @@ export const RoomConnection: React.FC = () => {
 
     setRoom(res.data.room);
     lastVersionRef.current = res.data.room.version;
+    audioEngine.playSfx('gameStart');
   };
 
   // Disconnect / Leave Room (guarded against duplicate requests)
@@ -657,17 +671,47 @@ export const RoomConnection: React.FC = () => {
           <span>{room.status === 'STARTING' ? 'TRANSITIONING TO ACTIVE COMBAT' : 'AWAITING DISPATCH AUTHORIZATION'}</span>
         </div>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={handleLeaveRoom}
-          isLoading={isLeaving}
-          disabled={isLeaving}
-          leftIcon={<ArrowLeft className="w-4 h-4" />}
-        >
-          DISCONNECT & RETURN HOME
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowQuickGuide((v) => !v)}
+            leftIcon={<Info className="w-4 h-4" />}
+          >
+            {showQuickGuide ? 'CLOSE GUIDE' : 'QUICK GUIDE (हिन्दी)'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleLeaveRoom}
+            isLoading={isLeaving}
+            disabled={isLeaving}
+            leftIcon={<ArrowLeft className="w-4 h-4" />}
+          >
+            DISCONNECT & RETURN HOME
+          </Button>
+        </div>
       </div>
+
+      {showQuickGuide && (
+        <Card variant="interactive" className="p-5 border-agency-accent/40 bg-agency-surface/80 space-y-2 text-xs text-agency-muted leading-relaxed animate-in fade-in">
+          <div className="font-mono font-bold text-agency-accent uppercase">
+            QUICK START GUIDE — KAISE KHELEIN (हिन्दी / HINGLISH)
+          </div>
+          <ol className="list-decimal list-inside space-y-1.5">
+            <li><strong className="text-white">Room Code share karein:</strong> Friends is 6-letter code se join karenge.</li>
+            <li><strong className="text-white">CONFIRM READY dabayein:</strong> Sabhi players ready honge tabhi Host <strong className="text-white">START MISSION</strong> dabaa sakta hai.</li>
+            <li><strong className="text-white">Secret Role milega:</strong> Agents ko secret word milega; 1 <strong className="text-agency-warning">Imposter</strong> ko word nahi milega.</li>
+            <li><strong className="text-white">90s Discussion:</strong> Subtle sawal-jawab karein taaki Imposter pakda jaaye par word leak na ho.</li>
+            <li><strong className="text-white">Classic (3–8P) vs Duel (2P):</strong> Classic mein Voting (60s) hoti hai; Duel mein Imposter ko 1 Word Guess (45s) milta hai.</li>
+          </ol>
+          <div className="pt-1">
+            <Link to="/how-to-play" className="text-agency-accent font-mono underline hover:text-white">
+              Poora Hindi Tutorial dekhein →
+            </Link>
+          </div>
+        </Card>
+      )}
     </div>
   );
 };

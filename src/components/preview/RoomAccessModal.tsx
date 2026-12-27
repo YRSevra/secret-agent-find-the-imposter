@@ -7,6 +7,7 @@ import { Badge } from '../ui/Badge';
 import { AvatarPicker } from '../ui/AvatarPicker';
 import { PlusCircle, LogIn, AlertCircle } from 'lucide-react';
 import { GameApiService } from '../../services/gameApi';
+import { audioEngine } from '../../services/audioEngine';
 import { GameMode } from '../../types/game';
 import { DEFAULT_AVATAR_ID } from '../../constants/avatars';
 
@@ -72,6 +73,7 @@ export const RoomAccessModal: React.FC<RoomAccessModalProps> = ({
         return;
       }
 
+      audioEngine.playSfx('roomCreate');
       onClose();
       navigate(`/room/${res.data.room.roomCode}`);
     } catch {
@@ -110,6 +112,7 @@ export const RoomAccessModal: React.FC<RoomAccessModalProps> = ({
         return;
       }
 
+      audioEngine.playSfx('roomJoin');
       onClose();
       navigate(`/room/${res.data.room.roomCode}`);
     } catch {

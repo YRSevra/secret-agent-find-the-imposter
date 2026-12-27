@@ -50,14 +50,14 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
-                <a href="#rules" className="hover:text-agency-accent transition-colors">
+                <Link to="/how-to-play" className="hover:text-agency-accent transition-colors">
                   RULES OF ENGAGEMENT
-                </a>
+                </Link>
               </li>
               <li>
-                <a href="#modes" className="hover:text-agency-accent transition-colors">
+                <Link to="/how-to-play" className="hover:text-agency-accent transition-colors">
                   DUEL & CLASSIC MODES
-                </a>
+                </Link>
               </li>
             </ul>
           </div>
@@ -71,7 +71,7 @@ export const Footer: React.FC = () => {
             <div className="p-3 rounded-lg bg-agency-card border border-agency-border text-xs font-mono space-y-1.5">
               <div className="flex justify-between text-agency-muted">
                 <span>VERSION:</span>
-                <span className="text-white font-semibold">v0.2.0-STABLE</span>
+                <span className="text-white font-semibold">v0.3.0-LIVE</span>
               </div>
               <div className="flex justify-between text-agency-muted">
                 <span>ENCRYPTION:</span>

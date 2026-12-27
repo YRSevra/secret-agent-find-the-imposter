@@ -7,6 +7,7 @@ import {
   ScoreboardEntry,
 } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { audioEngine } from '../services/audioEngine';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -45,6 +46,7 @@ export const RoundSummary: React.FC = () => {
   const lastMatchVersionRef = useRef<number>(-1);
   const consecutiveFailuresRef = useRef<number>(0);
   const isNetworkErrorRef = useRef<boolean>(false);
+  const playedRoundSfxRef = useRef<string | null>(null);
 
   const fetchSummaryData = useCallback(async () => {
     if (!code || isPollingRef.current) return;
@@ -206,6 +208,13 @@ export const RoundSummary: React.FC = () => {
       clearInterval(interval);
     };
   }, [fetchSummaryData]);
+
+  useEffect(() => {
+    const latest = match?.roundHistory?.[match.roundHistory.length - 1];
+    if (!latest || playedRoundSfxRef.current === latest.roundId) return;
+    playedRoundSfxRef.current = latest.roundId;
+    audioEngine.playSfx(latest.outcome === 'AGENTS_WIN' ? 'victory' : 'defeat');
+  }, [match]);
 
   // Host action: advance match to next round
   const handleStartNextRound = async () => {

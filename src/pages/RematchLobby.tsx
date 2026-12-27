@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom';
 import { Room, Player, RematchState } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { audioEngine } from '../services/audioEngine';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -74,7 +75,8 @@ export const RematchLobby: React.FC = () => {
 
       // Check lifecycle transitions
       if (latestRoom.status === 'ROLE_REVEAL') {
-        navigate(`/room/${code}/role-reveal`);
+        audioEngine.playSfx('rematch');
+    navigate(`/room/${code}/role-reveal`);
         return;
       }
       if (latestRoom.status === 'CLOSED' || latestRoom.status === 'EXPIRED') {
@@ -198,6 +200,7 @@ export const RematchLobby: React.FC = () => {
       return;
     }
 
+    audioEngine.playSfx('rematch');
     navigate(`/room/${code}/role-reveal`);
   };
 

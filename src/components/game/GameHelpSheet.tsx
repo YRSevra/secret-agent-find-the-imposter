@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
+import { HindiVideoPlayerModal } from '../video/HindiVideoPlayerModal';
 import { triggerHaptic } from '../../services/haptics';
 
 export type GamePhaseKey =
@@ -238,6 +239,7 @@ function getPhaseHelp(phase: GamePhaseKey, isHi: boolean): { title: string; subt
 export const GameHelpSheet: React.FC<GameHelpSheetProps> = ({ isOpen, onClose, phase }) => {
   const [lang, setLang] = useState<'hi' | 'en'>('hi');
   const [showSpotGuide, setShowSpotGuide] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -367,18 +369,47 @@ export const GameHelpSheet: React.FC<GameHelpSheetProps> = ({ isOpen, onClose, p
           </div>
         )}
 
-        <Button
-          variant="primary"
-          size="md"
-          fullWidth
-          onClick={() => {
-            triggerHaptic('tap');
-            onClose();
-          }}
-        >
-          {isHi ? 'SAMJH GAYA — GAME CONTINUE' : 'GOT IT — BACK TO GAME'}
-        </Button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <Button
+            variant="outline"
+            size="md"
+            fullWidth
+            onClick={() => {
+              triggerHaptic('tap');
+              setVideoOpen(true);
+            }}
+          >
+            {isHi ? 'WATCH HINDI VIDEO' : 'WATCH VIDEO GUIDE'}
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            fullWidth
+            onClick={() => {
+              triggerHaptic('tap');
+              onClose();
+            }}
+          >
+            {isHi ? 'CONTINUE GAME' : 'BACK TO GAME'}
+          </Button>
+        </div>
       </div>
+
+      <HindiVideoPlayerModal
+        isOpen={videoOpen}
+        onClose={() => setVideoOpen(false)}
+        initialChapterId={
+          phase === 'lobby'
+            ? 'room'
+            : phase === 'role-reveal'
+            ? 'roles'
+            : phase === 'discussion'
+            ? 'discussion'
+            : phase === 'voting'
+            ? 'voting'
+            : 'scoring'
+        }
+      />
     </div>
   );
 };

@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Menu, X, Shield, Radio, HelpCircle, Play, Sparkles } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { AudioControl } from '../audio/AudioControl';
+import { ThemeToggle } from '../ui/ThemeToggle';
 
 interface NavbarProps {
   onPlayClick?: () => void;
@@ -35,7 +36,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
                 alt="Secret Agent Logo"
                 className="w-6 h-6 sm:w-8 sm:h-8 transform group-hover:scale-105 transition-transform"
               />
-              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-agency-accent shadow-[0_0_6px_#00FF88]" />
+              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-agency-accent" />
             </div>
 
             <div className="flex flex-col min-w-0">
@@ -44,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
                   SECRET AGENT
                 </span>
                 <span className="hidden sm:inline-block text-[9px] font-mono tracking-widest px-1.5 py-0.5 rounded bg-agency-surface border border-agency-border text-agency-muted">
-                  V0.4
+                  V0.5
                 </span>
               </div>
               <span className="text-[9px] sm:text-xs font-mono tracking-wider text-agency-muted group-hover:text-agency-muted/80 truncate">
@@ -79,8 +80,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
             </a>
           </nav>
 
-          {/* Action CTA, Audio Control & Mobile Hamburger */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          {/* Action CTA, Theme, Audio Control & Mobile Hamburger */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <ThemeToggle />
             <AudioControl />
             <Button
               variant="primary"

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "intro",
+    "label": "Intro",
+    "start": 0
+  },
+  {
+    "id": "room",
+    "label": "Create Room",
+    "start": 31
+  },
+  {
+    "id": "roles",
+    "label": "Roles",
+    "start": 62
+  },
+  {
+    "id": "clues",
+    "label": "Good Clues",
+    "start": 95
+  },
+  {
+    "id": "detect",
+    "label": "Find Imposter",
+    "start": 130
+  },
+  {
+    "id": "discussion",
+    "label": "Discussion",
+    "start": 162
+  },
+  {
+    "id": "voting",
+    "label": "Voting",
+    "start": 194
+  },
+  {
+    "id": "modes",
+    "label": "Duel vs Classic",
+    "start": 224
+  },
+  {
+    "id": "scoring",
+    "label": "Winning",
+    "start": 254
+  },
+  {
+    "id": "tips",
+    "label": "Pro Tips",
+    "start": 287
+  }
+]

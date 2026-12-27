@@ -48,6 +48,11 @@ for (const file of walkFiles(OUT_DIR)) {
     fs.rmSync(file.full, { force: true });
   }
 }
+// Keep Playgama ZIP lean by excluding large self-hosted masterclass videos
+const videosOut = path.join(OUT_DIR, 'videos');
+if (fs.existsSync(videosOut)) {
+  fs.rmSync(videosOut, { recursive: true, force: true });
+}
 
 console.log('3. Inspecting build files & validating Playgama archive rules...');
 const files = walkFiles(OUT_DIR);

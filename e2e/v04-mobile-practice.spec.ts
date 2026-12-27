@@ -53,7 +53,7 @@ test('Dedicated mobile game shell hides desktop Navbar/Footer and provides conte
     await expect(page.getByText(/LOBBY — KAISE SHURU KAREIN/i)).toBeVisible();
     await page.getByRole('button', { name: /Imposter kaise pakdein\? \(Example\)/i }).click();
     await expect(page.getByText(/PIZZA/i)).toBeVisible();
-    await page.getByRole('button', { name: /SAMJH GAYA — GAME CONTINUE/i }).click();
+    await page.getByRole('button', { name: /CONTINUE GAME/i }).click();
     await expect(page.getByRole('dialog', { name: /In-Game Help/i })).toHaveCount(0);
 
     // Zero horizontal overflow

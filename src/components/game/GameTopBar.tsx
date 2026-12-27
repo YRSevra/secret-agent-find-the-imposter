@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { HelpCircle } from 'lucide-react';
 import { AudioControl } from '../audio/AudioControl';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { GameHelpSheet, type GamePhaseKey } from './GameHelpSheet';
 import { triggerHaptic } from '../../services/haptics';
 
@@ -72,6 +73,7 @@ export const GameTopBar: React.FC = () => {
               <HelpCircle className="w-4 h-4 shrink-0" />
               <span>HELP</span>
             </button>
+            <ThemeToggle />
             <AudioControl />
           </div>
         </div>

@@ -10,6 +10,8 @@ import {
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { GameTopBar } from './components/game/GameTopBar';
+import { UpdatePromptModal } from './components/update/UpdatePromptModal';
+import { updateManager } from './services/updateManager';
 import { Home } from './pages/Home';
 import { HowToPlay } from './pages/HowToPlay';
 import { PracticeRound } from './pages/PracticeRound';
@@ -35,6 +37,11 @@ const AppShell: React.FC = () => {
   const location = useLocation();
   const [isGlobalModalOpen, setIsGlobalModalOpen] = useState(false);
   const isInGameRoute = location.pathname.startsWith('/room/');
+
+  // Defer optional PWA updates while inside an active multiplayer match
+  useEffect(() => {
+    updateManager.setActiveMatch(isInGameRoute);
+  }, [isInGameRoute]);
 
   return (
     <div className="min-h-[100dvh] bg-agency-bg text-agency-text flex flex-col font-sans selection:bg-agency-accent selection:text-agency-dark">
@@ -71,6 +78,9 @@ const AppShell: React.FC = () => {
         isOpen={isGlobalModalOpen}
         onClose={() => setIsGlobalModalOpen(false)}
       />
+
+      {/* Smart PWA Update Dialog */}
+      <UpdatePromptModal />
     </div>
   );
 };

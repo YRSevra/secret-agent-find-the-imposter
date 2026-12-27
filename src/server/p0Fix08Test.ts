@@ -485,7 +485,10 @@ async function runTests(): Promise<void> {
   console.log('\n--- TEST N: Tailwind & Design System Utility Verification ---');
   const twConfig = fs.readFileSync(path.resolve(process.cwd(), 'tailwind.config.js'), 'utf-8');
   const dsCss = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/design-system.css'), 'utf-8');
-  assert(twConfig.includes("danger: '#EF4444'"), 'TEST N: agency-danger defined in tailwind.config.js');
+  assert(
+    twConfig.includes("danger: 'rgb(var(--c-danger) / <alpha-value>)'") && dsCss.includes('--c-danger:'),
+    'TEST N: agency-danger defined via CSS variable in tailwind.config.js & design-system.css'
+  );
   assert(twConfig.includes("'spin-slow':"), 'TEST N: animate-spin-slow defined in tailwind.config.js');
   assert(twConfig.includes("'fade-in':"), 'TEST N: animate-fade-in defined in tailwind.config.js');
   assert(dsCss.includes('.animate-in'), 'TEST N: .animate-in defined in design-system.css');

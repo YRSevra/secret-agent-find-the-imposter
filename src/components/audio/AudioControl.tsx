@@ -37,7 +37,7 @@ export const AudioControl: React.FC = () => {
           audioEngine.unlock();
           setOpen((v) => !v);
         }}
-        className={`flex items-center justify-center w-9 h-9 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-agency-accent ${
+        className={`flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-agency-accent shrink-0 ${
           prefs.muted
             ? 'bg-agency-surface/60 border-agency-border text-agency-muted hover:text-white'
             : 'bg-agency-surface border-agency-accent/40 text-agency-accent hover:bg-agency-accent/10'

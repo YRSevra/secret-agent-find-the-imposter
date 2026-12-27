@@ -8,6 +8,7 @@ import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
+import { HindiVideoPlayerModal } from '../components/video/HindiVideoPlayerModal';
 import {
   Copy,
   Check,
@@ -40,6 +41,7 @@ export const RoomConnection: React.FC = () => {
   const [isStartingGame, setIsStartingGame] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [showQuickGuide, setShowQuickGuide] = useState(false);
+  const [showVideoGuide, setShowVideoGuide] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [networkStatus, setNetworkStatus] = useState<'connected' | 'reconnecting' | 'error'>('connected');
   const [copied, setCopied] = useState(false);
@@ -706,15 +708,28 @@ export const RoomConnection: React.FC = () => {
             <li><strong className="text-white">Classic (3–8P) vs Duel (2P):</strong> Classic mein Voting (60s) hoti hai; Duel mein Imposter ko 1 Word Guess (45s) milta hai.</li>
           </ol>
           <div className="pt-1 flex flex-wrap items-center gap-4">
-            <Link to="/practice" className="text-agency-accent font-mono font-bold underline hover:text-white">
+            <button
+              type="button"
+              onClick={() => setShowVideoGuide(true)}
+              className="text-agency-accent font-mono font-bold underline hover:text-agency-text"
+            >
+              Watch Hindi Video →
+            </button>
+            <Link to="/practice" className="text-agency-accent font-mono font-bold underline hover:text-agency-text">
               60s Practice Round khelein →
             </Link>
-            <Link to="/how-to-play" className="text-slate-300 font-mono underline hover:text-white">
+            <Link to="/how-to-play" className="text-agency-muted font-mono underline hover:text-agency-text">
               Poora Hindi Tutorial dekhein →
             </Link>
           </div>
         </Card>
       )}
+
+      <HindiVideoPlayerModal
+        isOpen={showVideoGuide}
+        onClose={() => setShowVideoGuide(false)}
+        initialChapterId="room"
+      />
     </div>
   );
 };

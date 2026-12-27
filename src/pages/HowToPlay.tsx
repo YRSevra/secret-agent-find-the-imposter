@@ -19,13 +19,16 @@ import {
   RotateCcw,
   Languages,
   MousePointerClick,
+  Video,
 } from 'lucide-react';
 import { RoomAccessModal } from '../components/preview/RoomAccessModal';
+import { HindiVideoPlayerModal } from '../components/video/HindiVideoPlayerModal';
 
 const base = import.meta.env.BASE_URL;
 
 export const HowToPlay: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isVideoOpen, setIsVideoOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('all');
   const [lang, setLang] = useState<'hi' | 'en'>('hi');
 
@@ -162,6 +165,15 @@ export const HowToPlay: React.FC = () => {
             {isHi ? 'TRY 60s PRACTICE ROUND' : 'PLAY PRACTICE ROUND'}
           </Button>
         </Link>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          leftIcon={<Video className="w-3.5 h-3.5 text-agency-accent" />}
+          onClick={() => setIsVideoOpen(true)}
+        >
+          {isHi ? 'WATCH HINDI VIDEO' : 'WATCH VIDEO GUIDE'}
+        </Button>
       </div>
 
       {/* Quick Navigation Filter Bar */}
@@ -719,6 +731,7 @@ export const HowToPlay: React.FC = () => {
 
       {/* Room Access Modal */}
       <RoomAccessModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} />
+      <HindiVideoPlayerModal isOpen={isVideoOpen} onClose={() => setIsVideoOpen(false)} />
     </div>
   );
 };

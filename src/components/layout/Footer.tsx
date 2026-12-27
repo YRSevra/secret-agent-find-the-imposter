@@ -76,7 +76,7 @@ export const Footer: React.FC = () => {
             <div className="p-3 rounded-lg bg-agency-card border border-agency-border text-xs font-mono space-y-1.5">
               <div className="flex justify-between text-agency-muted">
                 <span>VERSION:</span>
-                <span className="text-white font-semibold">v0.4.0-LIVE</span>
+                <span className="text-agency-text font-semibold">v0.5.0-LIVE</span>
               </div>
               <div className="flex justify-between text-agency-muted">
                 <span>ENCRYPTION:</span>

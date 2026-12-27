@@ -23,19 +23,19 @@ export const Badge: React.FC<BadgeProps> = ({
   };
 
   const variantStyles = {
-    classified: 'bg-agency-accent/10 border-agency-accent/40 text-agency-accent',
-    danger: 'bg-agency-warning/10 border-agency-warning/40 text-agency-warning',
-    warning: 'bg-agency-amber/10 border-agency-amber/40 text-agency-amber',
+    classified: 'bg-agency-accent/10 border-agency-accent/30 text-agency-accent',
+    danger: 'bg-agency-danger/10 border-agency-danger/30 text-agency-danger',
+    warning: 'bg-agency-amber/10 border-agency-amber/30 text-agency-amber',
     neutral: 'bg-agency-surface border-agency-border text-agency-muted',
-    secret: 'bg-red-950/40 border-red-500/60 text-red-400 font-extrabold tracking-widest',
+    secret: 'bg-agency-danger/10 border-agency-danger/45 text-agency-danger font-extrabold tracking-widest',
   };
 
   const dotColors = {
-    classified: 'bg-agency-accent shadow-[0_0_8px_#00FF88]',
-    danger: 'bg-agency-warning shadow-[0_0_8px_#EF4444]',
-    warning: 'bg-agency-amber shadow-[0_0_8px_#F59E0B]',
+    classified: 'bg-agency-accent',
+    danger: 'bg-agency-danger',
+    warning: 'bg-agency-amber',
     neutral: 'bg-agency-muted',
-    secret: 'bg-red-500 animate-ping',
+    secret: 'bg-agency-danger animate-pulse',
   };
 
   return (

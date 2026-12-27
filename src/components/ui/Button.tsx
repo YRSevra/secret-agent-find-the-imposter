@@ -35,15 +35,15 @@ export const Button: React.FC<ButtonProps> = ({
 
   const variantStyles = {
     primary:
-      'bg-agency-accent text-agency-dark font-bold hover:bg-[#1aff96] hover:shadow-glow-md border border-agency-accent text-shadow-none',
+      'bg-agency-accent text-agency-accentText font-bold hover:bg-agency-accentHover hover:shadow-glow-md border border-agency-accent',
     secondary:
-      'bg-agency-surface text-agency-text border border-agency-border hover:border-agency-borderLight hover:bg-[#1d273a] shadow-card-dark',
+      'bg-agency-card text-agency-text border border-agency-border hover:border-agency-borderLight hover:bg-agency-surface shadow-card-soft',
     danger:
-      'bg-agency-warning/10 text-agency-warning border border-agency-warning/40 hover:bg-agency-warning hover:text-white hover:shadow-[0_0_15px_rgba(239,68,68,0.4)]',
+      'bg-agency-danger/10 text-agency-danger border border-agency-danger/35 hover:bg-agency-danger hover:text-white',
     outline:
-      'bg-transparent text-agency-accent border border-agency-accent/60 hover:bg-agency-accent/10 hover:border-agency-accent hover:shadow-glow-sm',
+      'bg-transparent text-agency-accent border border-agency-accent/60 hover:bg-agency-accent/10 hover:border-agency-accent',
     ghost:
-      'bg-transparent text-agency-muted hover:text-agency-text hover:bg-agency-surface/50 border border-transparent',
+      'bg-transparent text-agency-muted hover:text-agency-text hover:bg-agency-surface border border-transparent',
   };
 
   const widthStyle = fullWidth ? 'w-full' : '';

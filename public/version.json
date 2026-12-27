@@ -1,0 +1,27 @@
+{
+  "currentVersion": "0.5.0",
+  "latestVersion": "0.5.0",
+  "minimumSupportedVersion": "0.4.0",
+  "releaseDate": "2026-12-27",
+  "mandatoryUpdate": false,
+  "updateMessage": "Fresh ivory spy redesign, chaptered Hindi Masterclass video, smart auto-updates, and smoother mobile gameplay!",
+  "releaseNotes": [
+    "Premium warm-ivory light theme with optional dark mode toggle",
+    "Smart in-app PWA update notifications (never interrupts active matches)",
+    "5+ minute Hindi Gameplay Masterclass with chapters & captions",
+    "Improved mobile bottom sheets, clue guides, and Practice Round"
+  ],
+  "updateUrl": "https://secret-agent-find-the-imposter.netlify.app/",
+  "videoUrl": "./videos/secret-agent-hindi-masterclass.mp4",
+  "subtitlesUrl": "./videos/subtitles-hi.vtt",
+  "thumbnailUrl": "./tutorial/masterclass-thumbnail.jpg",
+  "androidApk": {
+    "available": false,
+    "url": null,
+    "version": null,
+    "sizeLabel": null,
+    "minAndroid": "Android 8.0+",
+    "sha256": null,
+    "packageId": "com.yrsevra.secretagent"
+  }
+}

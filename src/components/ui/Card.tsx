@@ -16,10 +16,10 @@ export const Card: React.FC<CardProps> = ({
 
   const variantStyles = {
     default: 'bg-agency-card border border-agency-border shadow-card-dark',
-    elevated: 'bg-agency-surface border border-agency-borderLight shadow-2xl',
+    elevated: 'bg-agency-card border border-agency-borderLight shadow-xl',
     glow: 'bg-agency-card border border-agency-accent/40 shadow-glow-sm',
     interactive:
-      'bg-agency-card border border-agency-border hover:border-agency-accent/60 hover:shadow-glow-sm hover:-translate-y-0.5 cursor-pointer',
+      'bg-agency-card border border-agency-border hover:border-agency-accent/55 hover:shadow-glow-sm hover:-translate-y-0.5 cursor-pointer',
   };
 
   return (

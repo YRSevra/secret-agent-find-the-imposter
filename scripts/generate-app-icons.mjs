@@ -49,7 +49,8 @@ async function renderIcon(browser, svgText, size, innerPercent, outName) {
     deviceScaleFactor: 1,
   });
   const page = await ctx.newPage();
-  const radius = outName.includes('maskable') ? '0%' : '20%';
+  const radius = outName.includes('maskable') ? '0%' : '22%';
+  const bg = outName.includes('maskable') ? '#0E6F56' : '#FBF8F3';
   const sizedSvg = svgText.replace(
     '<svg xmlns="http://www.w3.org/2000/svg"',
     '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"'
@@ -57,8 +58,8 @@ async function renderIcon(browser, svgText, size, innerPercent, outName) {
   await page.setContent(`<!doctype html>
     <html>
       <head><meta charset="utf-8" /></head>
-      <body style="margin:0;width:${size}px;height:${size}px;background:#0A0C10;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-        <div style="width:${size}px;height:${size}px;border-radius:${radius};background:radial-gradient(circle at 50% 42%, rgba(0,255,136,0.22), #0A0C10 68%);display:flex;align-items:center;justify-content:center;">
+      <body style="margin:0;width:${size}px;height:${size}px;background:${bg};display:flex;align-items:center;justify-content:center;overflow:hidden;">
+        <div style="width:${size}px;height:${size}px;border-radius:${radius};background:${bg};display:flex;align-items:center;justify-content:center;">
           <div style="width:${innerPercent}%;height:${innerPercent}%;display:flex;align-items:center;justify-content:center;">
             ${sizedSvg}
           </div>

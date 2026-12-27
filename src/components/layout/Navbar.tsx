@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Menu, X, Shield, Radio, HelpCircle, Play } from 'lucide-react';
+import { Menu, X, Shield, Radio, HelpCircle, Play, Sparkles } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { AudioControl } from '../audio/AudioControl';
 
@@ -14,6 +14,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
 
   const navLinks = [
     { name: 'HOME', path: '/', icon: <Shield className="w-4 h-4" /> },
+    { name: 'PRACTICE', path: '/practice', icon: <Sparkles className="w-4 h-4" /> },
     { name: 'HOW TO PLAY', path: '/how-to-play', icon: <HelpCircle className="w-4 h-4" /> },
   ];
 
@@ -43,7 +44,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onPlayClick }) => {
                   SECRET AGENT
                 </span>
                 <span className="hidden sm:inline-block text-[9px] font-mono tracking-widest px-1.5 py-0.5 rounded bg-agency-surface border border-agency-border text-agency-muted">
-                  V0.3
+                  V0.4
                 </span>
               </div>
               <span className="text-[9px] sm:text-xs font-mono tracking-wider text-agency-muted group-hover:text-agency-muted/80 truncate">

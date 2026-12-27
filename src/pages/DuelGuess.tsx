@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { DuelGuessView, Player, Room } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { triggerHaptic } from '../services/haptics';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -214,6 +215,7 @@ export const DuelGuess: React.FC = () => {
 
   const handleConfirmSubmission = async () => {
     if (!code || !confirmMode || isSubmitting) return;
+    triggerHaptic('confirm');
     setIsSubmitting(true);
     isNetworkErrorRef.current = false;
     setActionError(null);

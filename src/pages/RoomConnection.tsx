@@ -705,8 +705,11 @@ export const RoomConnection: React.FC = () => {
             <li><strong className="text-white">90s Discussion:</strong> Subtle sawal-jawab karein taaki Imposter pakda jaaye par word leak na ho.</li>
             <li><strong className="text-white">Classic (3–8P) vs Duel (2P):</strong> Classic mein Voting (60s) hoti hai; Duel mein Imposter ko 1 Word Guess (45s) milta hai.</li>
           </ol>
-          <div className="pt-1">
-            <Link to="/how-to-play" className="text-agency-accent font-mono underline hover:text-white">
+          <div className="pt-1 flex flex-wrap items-center gap-4">
+            <Link to="/practice" className="text-agency-accent font-mono font-bold underline hover:text-white">
+              60s Practice Round khelein →
+            </Link>
+            <Link to="/how-to-play" className="text-slate-300 font-mono underline hover:text-white">
               Poora Hindi Tutorial dekhein →
             </Link>
           </div>

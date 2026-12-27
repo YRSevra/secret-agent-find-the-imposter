@@ -8,7 +8,8 @@ function getMusicStateForPath(pathname: string): MusicState {
   if (
     pathname.endsWith('/role-reveal') ||
     pathname.endsWith('/discussion') ||
-    pathname.endsWith('/duel-guess')
+    pathname.endsWith('/duel-guess') ||
+    pathname === '/practice'
   ) {
     return 'gameplay';
   }

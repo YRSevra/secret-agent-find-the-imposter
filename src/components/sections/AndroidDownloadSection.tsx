@@ -81,7 +81,7 @@ export const AndroidDownloadSection: React.FC = () => {
             <div className="grid grid-cols-3 gap-3 pt-1">
               <div className="p-3 rounded-lg bg-agency-bg/70 border border-agency-border">
                 <div className="text-[10px] font-mono text-agency-muted">VERSION</div>
-                <div className="text-xs sm:text-sm font-mono font-bold text-white">v0.3.0</div>
+                <div className="text-xs sm:text-sm font-mono font-bold text-white">v0.4.0</div>
               </div>
               <div className="p-3 rounded-lg bg-agency-bg/70 border border-agency-border">
                 <div className="text-[10px] font-mono text-agency-muted">APP SIZE</div>

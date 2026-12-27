@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { SectionHeading } from '../components/ui/SectionHeading';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -129,7 +130,7 @@ export const HowToPlay: React.FC = () => {
         }
       />
 
-      <div className="flex items-center justify-center mb-8">
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mb-8">
         <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-agency-card border border-agency-border">
           <Languages className="w-4 h-4 text-agency-accent ml-2 mr-1" />
           <button
@@ -155,6 +156,12 @@ export const HowToPlay: React.FC = () => {
             ENGLISH
           </button>
         </div>
+
+        <Link to="/practice">
+          <Button variant="outline" size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+            {isHi ? 'TRY 60s PRACTICE ROUND' : 'PLAY PRACTICE ROUND'}
+          </Button>
+        </Link>
       </div>
 
       {/* Quick Navigation Filter Bar */}

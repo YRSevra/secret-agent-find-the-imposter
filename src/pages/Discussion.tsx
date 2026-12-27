@@ -517,6 +517,14 @@ export const Discussion: React.FC = () => {
         </div>
       </div>
 
+      {/* Short Contextual Hindi Clue Tip */}
+      <div className="px-3.5 py-2 rounded-xl bg-agency-surface/80 border border-agency-accent/30 text-[11px] sm:text-xs text-slate-200 leading-relaxed">
+        <strong className="font-mono text-agency-accent">TIP (हिन्दी): </strong>
+        {roleData?.role === 'IMPOSTER'
+          ? 'Dusre players ke clues dhyan se suno — neutral aur confident jawab do!'
+          : 'Apni turn par smart clue do (exact word mat bolo!). Dusron ke vague answers note karo.'}
+      </div>
+
       {/* Private Intel Pop-out (Collapsible for safety) */}
       {isBriefingModalOpen && roleData && (
         <div className="p-4 rounded-xl bg-agency-card border border-agency-accent/60 shadow-glow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in zoom-in-95">

@@ -45,6 +45,11 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
+                <Link to="/practice" className="hover:text-agency-accent transition-colors">
+                  60s PRACTICE ROUND
+                </Link>
+              </li>
+              <li>
                 <Link to="/how-to-play" className="hover:text-agency-accent transition-colors">
                   OPERATIVE GUIDEBOOK
                 </Link>
@@ -71,7 +76,7 @@ export const Footer: React.FC = () => {
             <div className="p-3 rounded-lg bg-agency-card border border-agency-border text-xs font-mono space-y-1.5">
               <div className="flex justify-between text-agency-muted">
                 <span>VERSION:</span>
-                <span className="text-white font-semibold">v0.3.0-LIVE</span>
+                <span className="text-white font-semibold">v0.4.0-LIVE</span>
               </div>
               <div className="flex justify-between text-agency-muted">
                 <span>ENCRYPTION:</span>

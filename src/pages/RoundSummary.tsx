@@ -8,6 +8,7 @@ import {
 } from '../types/game';
 import { GameApiService } from '../services/gameApi';
 import { audioEngine } from '../services/audioEngine';
+import { triggerHaptic } from '../services/haptics';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -213,7 +214,9 @@ export const RoundSummary: React.FC = () => {
     const latest = match?.roundHistory?.[match.roundHistory.length - 1];
     if (!latest || playedRoundSfxRef.current === latest.roundId) return;
     playedRoundSfxRef.current = latest.roundId;
-    audioEngine.playSfx(latest.outcome === 'AGENTS_WIN' ? 'victory' : 'defeat');
+    const agentsWon = latest.outcome === 'AGENTS_WIN';
+    audioEngine.playSfx(agentsWon ? 'victory' : 'defeat');
+    triggerHaptic(agentsWon ? 'success' : 'warning');
   }, [match]);
 
   // Host action: advance match to next round

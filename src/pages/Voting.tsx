@@ -8,6 +8,7 @@ import {
 } from '../types/game';
 import { GameApiService } from '../services/gameApi';
 import { audioEngine } from '../services/audioEngine';
+import { triggerHaptic } from '../services/haptics';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -308,11 +309,12 @@ export const Voting: React.FC = () => {
     }
 
     audioEngine.playSfx('voteConfirm');
+    triggerHaptic('confirm');
     applyVotingState(res.data.voting);
     if (res.data.voting.status === 'COMPLETED' && res.data.voting.result) {
-      audioEngine.playSfx(
-        res.data.voting.result.resultStatus === 'AGENTS_WIN' ? 'correctImposter' : 'wrongElimination'
-      );
+      const agentsWon = res.data.voting.result.resultStatus === 'AGENTS_WIN';
+      audioEngine.playSfx(agentsWon ? 'correctImposter' : 'wrongElimination');
+      triggerHaptic(agentsWon ? 'success' : 'warning');
     }
   };
 
@@ -576,7 +578,15 @@ export const Voting: React.FC = () => {
 
       {/* VIEW B: ACTIVE VOTING / REVOTE ARENA */}
       {isVotingActive && (
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
+          {/* Short Contextual Hindi Voting Tip */}
+          {!hasVoted && (
+            <div className="px-3.5 py-2 rounded-xl bg-agency-surface/80 border border-agency-accent/30 text-[11px] sm:text-xs text-slate-200 leading-relaxed">
+              <strong className="font-mono text-agency-accent">TIP (हिन्दी): </strong>
+              Jis player ka clue sabse vague ya galat laga, us card par tap karke vote lock karein. Vote secret rehta hai!
+            </div>
+          )}
+
           {/* Instructions Strip */}
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs font-mono text-agency-muted px-1">
             <span className="flex items-center gap-1.5 text-white font-bold">
@@ -610,7 +620,11 @@ export const Voting: React.FC = () => {
                 <div
                   key={player.playerId}
                   onClick={() => {
-                    if (!isDisabled) setSelectedTargetId(player.playerId);
+                    if (!isDisabled) {
+                      setSelectedTargetId(player.playerId);
+                      audioEngine.playSfx('vote');
+                      triggerHaptic('select');
+                    }
                   }}
                   className={`relative p-5 rounded-xl border transition-all cursor-pointer ${
                     isSelected

@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Room, Player, RoleRevealData } from '../types/game';
 import { GameApiService } from '../services/gameApi';
 import { audioEngine } from '../services/audioEngine';
+import { triggerHaptic } from '../services/haptics';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -121,6 +122,7 @@ export const RoleReveal: React.FC = () => {
         loadedRoleRoundRef.current = roleRes.data.roundNumber;
         setRoleData(roleRes.data);
         audioEngine.playSfx('roleReveal');
+        triggerHaptic('reveal');
       }
 
       setIsLoading(false);
@@ -253,7 +255,7 @@ export const RoleReveal: React.FC = () => {
       <Card
         variant="elevated"
         withReticle
-        className={`p-6 sm:p-8 space-y-6 transition-all duration-300 ${
+        className={`p-5 sm:p-8 space-y-5 sm:space-y-6 transition-all duration-300 animate-role-reveal ${
           isAgent
             ? 'border-agency-accent/50 shadow-glow-sm'
             : 'border-agency-warning/50 shadow-[0_0_25px_rgba(239,68,68,0.25)]'
@@ -286,6 +288,22 @@ export const RoleReveal: React.FC = () => {
               CODENAME: {avatar.codename}
             </div>
           </div>
+        </div>
+
+        {/* Short Hindi/Hinglish Action Cue */}
+        <div
+          className={`px-3.5 py-2.5 rounded-xl border text-xs leading-relaxed ${
+            isAgent
+              ? 'bg-agency-accent/10 border-agency-accent/35 text-slate-100'
+              : 'bg-agency-warning/10 border-agency-warning/35 text-slate-100'
+          }`}
+        >
+          <strong className={`font-mono ${isAgent ? 'text-agency-accent' : 'text-agency-warning'}`}>
+            {isAgent ? 'AAPKA KAAM (AGENT): ' : 'AAPKA KAAM (IMPOSTER): '}
+          </strong>
+          {isAgent
+            ? 'Secret word yaad rakho! Discussion mein smart clue do, par exact word mat bolna.'
+            : 'Aapko word nahi pata — dusre players ke clues dhyan se suno aur normal act karo!'}
         </div>
 
         {/* ROLE BRIEFING PRESENTATION */}

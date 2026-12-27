@@ -1,6 +1,7 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { audioEngine } from '../../services/audioEngine';
+import { triggerHaptic } from '../../services/haptics';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'danger' | 'outline' | 'ghost';
@@ -50,6 +51,7 @@ export const Button: React.FC<ButtonProps> = ({
   const handleClick: React.MouseEventHandler<HTMLButtonElement> = (e) => {
     if (!disabled && !isLoading) {
       audioEngine.playSfx('click');
+      triggerHaptic('tap');
     }
     props.onClick?.(e);
   };

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, HelpCircle, Users, Clock, Target, Smartphone } from 'lucide-react';
+import { Play, HelpCircle, Users, Clock, Target, Smartphone, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -47,7 +47,7 @@ export const Hero: React.FC<HeroProps> = ({ onPlayClick }) => {
         </p>
 
         {/* Action CTAs */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 max-w-md mx-auto mb-16">
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 max-w-md mx-auto mb-5">
           <Button
             variant="primary"
             size="lg"
@@ -68,6 +68,17 @@ export const Hero: React.FC<HeroProps> = ({ onPlayClick }) => {
             >
               HOW TO PLAY
             </Button>
+          </Link>
+        </div>
+
+        {/* New Player Practice Round Shortcut */}
+        <div className="flex justify-center mb-12">
+          <Link
+            to="/practice"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-agency-surface/90 border border-agency-accent/40 text-agency-accent hover:bg-agency-accent/10 font-mono text-xs font-bold tracking-wider transition-all touch-manipulation"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>NEW PLAYER? TRY 60s PRACTICE ROUND</span>
           </Link>
         </div>
 

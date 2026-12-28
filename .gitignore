@@ -35,6 +35,20 @@ releases/
 # Netlify
 .netlify/
 
+# Android native build & private signing artifacts (NEVER commit keys!)
+*.jks
+*.keystore
+*.p12
+*.pepk
+keystore.properties
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/app/release/
+*.apk
+*.aab
+
 # Operating System Metadata
 .DS_Store
 .DS_Store?

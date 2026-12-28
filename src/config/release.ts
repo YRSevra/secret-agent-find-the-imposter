@@ -32,33 +32,33 @@ export interface ReleaseManifest {
   androidApk: AndroidApkMetadata;
 }
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.5.1';
 
 export const DEFAULT_RELEASE_MANIFEST: ReleaseManifest = {
   currentVersion: APP_VERSION,
   latestVersion: APP_VERSION,
   minimumSupportedVersion: '0.4.0',
-  releaseDate: '2026-12-27',
+  releaseDate: '2026-12-28',
   mandatoryUpdate: false,
   updateMessage:
-    'Fresh ivory spy redesign, chaptered Hindi Masterclass video, smart auto-updates, and smoother mobile gameplay!',
+    'Official signed Android APK (1.9 MB) is now live! Download directly or keep enjoying the auto-updating PWA.',
   releaseNotes: [
-    'Premium warm-ivory light theme with optional dark mode toggle',
-    'Smart in-app PWA update notifications (never interrupts active matches)',
+    'Official signed Android APK (com.yrsevra.secretagent v0.5.1, 1.9 MB)',
+    'Warm-ivory spy redesign with optional dark mode toggle',
     '5+ minute Hindi Gameplay Masterclass with chapters & captions',
-    'Improved mobile bottom sheets, clue guides, and Practice Round',
+    'Smart auto-updating PWA & offline launch fallback',
   ],
   updateUrl: 'https://secret-agent-find-the-imposter.netlify.app/',
   videoUrl: './videos/secret-agent-hindi-masterclass.mp4',
   subtitlesUrl: './videos/subtitles-hi.vtt',
   thumbnailUrl: './tutorial/masterclass-thumbnail.jpg',
   androidApk: {
-    available: false,
-    url: null,
-    version: null,
-    sizeLabel: null,
+    available: true,
+    url: 'https://github.com/YRSevra/secret-agent-find-the-imposter/releases/download/v0.5.1/secret-agent-v0.5.1.apk',
+    version: '0.5.1',
+    sizeLabel: '1.9 MB',
     minAndroid: 'Android 8.0+',
-    sha256: null,
+    sha256: '3ce222cf741028a9754fb143522a927d4d8d6661978e8f8799fc91e0d13771ac',
     packageId: 'com.yrsevra.secretagent',
   },
 };

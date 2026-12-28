@@ -5,7 +5,7 @@
  *   are never interrupted unexpectedly.
  */
 
-const CACHE_VERSION = 'secret-agent-v0.5.0';
+const CACHE_VERSION = 'secret-agent-v0.5.1';
 const SHELL_ASSETS = [
   './',
   './index.html',

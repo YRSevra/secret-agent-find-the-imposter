@@ -7,6 +7,8 @@ import {
   LeaderboardEntry,
 } from '../types/game';
 import { GameApiService } from '../services/gameApi';
+import { EconomyApiService } from '../services/economyApi';
+import { RewardSettlementSummary } from '../types/economy';
 import { getAvatarById } from '../constants/avatars';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -42,6 +44,8 @@ export const FinalLeaderboard: React.FC = () => {
   const [isRequestingRematch, setIsRequestingRematch] = useState(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [dismissedRematchStatus, setDismissedRematchStatus] = useState<string | null>(null);
+  const [rewardSummary, setRewardSummary] = useState<RewardSettlementSummary | null>(null);
+  const settledMatchRef = useRef<string | null>(null);
 
   const isMountedRef = useRef<boolean>(true);
   const isPollingRef = useRef<boolean>(false);
@@ -154,6 +158,23 @@ export const FinalLeaderboard: React.FC = () => {
     return entries.slice(0, 3);
   }, [finalResults]);
 
+  useEffect(() => {
+    if (finalResults && code && currentPlayer && settledMatchRef.current !== finalResults.matchId) {
+      settledMatchRef.current = finalResults.matchId;
+      const sess = GameApiService.getSession();
+      if (sess && sess.roomCode === code.toUpperCase()) {
+        void (async () => {
+          const prof = await EconomyApiService.ensureProfile(currentPlayer.displayName);
+          if (!prof.success || !isMountedRef.current) return;
+          const settled = await EconomyApiService.settleMatch(code, sess.playerId, sess.sessionToken);
+          if (settled.success && settled.data && !settled.data.alreadySettled && isMountedRef.current) {
+            setRewardSummary(settled.data);
+          }
+        })();
+      }
+    }
+  }, [finalResults, code, currentPlayer]);
+
   if (isLoading) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center">
@@ -251,6 +272,58 @@ export const FinalLeaderboard: React.FC = () => {
             </button>
           </div>
         )}
+
+      {/* Server-Authoritative Match Rewards Earned */}
+      {rewardSummary && (
+        <Card className="p-5 border-agency-accent/50 bg-agency-accent/5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-agency-accent" />
+              <span className="font-mono text-sm font-black text-agency-text uppercase">
+                Match Rewards Earned
+              </span>
+              {rewardSummary.leveledUp && (
+                <Badge variant="classified" size="sm">
+                  LEVEL UP → LVL {rewardSummary.newLevel}!
+                </Badge>
+              )}
+            </div>
+            <Button size="sm" variant="outline" onClick={() => navigate('/hub')}>
+              OPEN SHOP &amp; RANKS
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono font-bold">
+            <span className="px-3 py-1 rounded-full bg-agency-card border border-agency-border text-agency-amber">
+              +{rewardSummary.coinsEarned} COINS
+            </span>
+            {rewardSummary.gemsEarned > 0 && (
+              <span className="px-3 py-1 rounded-full bg-agency-card border border-agency-border text-agency-accent">
+                +{rewardSummary.gemsEarned} GEMS
+              </span>
+            )}
+            <span className="px-3 py-1 rounded-full bg-agency-card border border-agency-border text-agency-accent">
+              +{rewardSummary.xpEarned} XP
+            </span>
+            <span
+              className={`px-3 py-1 rounded-full bg-agency-card border border-agency-border ${
+                rewardSummary.ratingDelta >= 0 ? 'text-agency-accent' : 'text-agency-danger'
+              }`}
+            >
+              {rewardSummary.ratingDelta >= 0 ? '+' : ''}
+              {rewardSummary.ratingDelta} RATING
+            </span>
+          </div>
+          {rewardSummary.breakdown.length > 0 && (
+            <div className="text-[11px] text-agency-muted flex flex-wrap gap-x-4 gap-y-1">
+              {rewardSummary.breakdown.map((b) => (
+                <span key={b.label}>
+                  • {b.label} ({b.coins ? `+${b.coins}🪙` : ''}{b.xp ? ` +${b.xp}XP` : ''})
+                </span>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* Hero Victory Banner / Overall Champion Showcase */}
       <Card

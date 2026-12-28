@@ -1,5 +1,6 @@
 import type { Handler, HandlerEvent } from '@netlify/functions';
 import { RoomManager } from '../../src/server/roomManager';
+import { EconomyManager } from '../../src/server/economyManager';
 import {
   isProductionEnvironment,
   isNetlifyBlobsAvailable,
@@ -279,7 +280,9 @@ export const handler: Handler = async (event) => {
     };
   }
 
-  const response = await RoomManager.handleRequest(payload);
+  const response = payload.action.startsWith('ECO_')
+    ? await EconomyManager.handleRequest(payload as unknown as Record<string, unknown>)
+    : await RoomManager.handleRequest(payload);
 
   let statusCode = 200;
   if (!response.success) {

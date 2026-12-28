@@ -15,6 +15,7 @@ import { updateManager } from './services/updateManager';
 import { Home } from './pages/Home';
 import { HowToPlay } from './pages/HowToPlay';
 import { PracticeRound } from './pages/PracticeRound';
+import { EconomyHub } from './pages/EconomyHub';
 import { RoomConnection } from './pages/RoomConnection';
 import { RoleReveal } from './pages/RoleReveal';
 import { Discussion } from './pages/Discussion';
@@ -58,6 +59,7 @@ const AppShell: React.FC = () => {
           <Route path="/" element={<Home />} />
           <Route path="/how-to-play" element={<HowToPlay />} />
           <Route path="/practice" element={<PracticeRound />} />
+          <Route path="/hub" element={<EconomyHub />} />
           <Route path="/room/:code" element={<RoomConnection />} />
           <Route path="/room/:code/role-reveal" element={<RoleReveal />} />
           <Route path="/room/:code/discussion" element={<Discussion />} />

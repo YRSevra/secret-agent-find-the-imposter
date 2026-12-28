@@ -32,7 +32,7 @@ export interface ReleaseManifest {
   androidApk: AndroidApkMetadata;
 }
 
-export const APP_VERSION = '0.5.1';
+export const APP_VERSION = '0.6.0';
 
 export const DEFAULT_RELEASE_MANIFEST: ReleaseManifest = {
   currentVersion: APP_VERSION,
@@ -41,12 +41,12 @@ export const DEFAULT_RELEASE_MANIFEST: ReleaseManifest = {
   releaseDate: '2026-12-28',
   mandatoryUpdate: false,
   updateMessage:
-    'Official signed Android APK (1.9 MB) is now live! Download directly or keep enjoying the auto-updating PWA.',
+    'Game Economy is live! Earn Agent Coins & Gems, unlock cosmetics in the Shop, complete Daily/Weekly Missions, climb Ranked Leaderboards, and advance Season 1!',
   releaseNotes: [
-    'Official signed Android APK (com.yrsevra.secretagent v0.5.1, 1.9 MB)',
-    'Warm-ivory spy redesign with optional dark mode toggle',
-    '5+ minute Hindi Gameplay Masterclass with chapters & captions',
-    'Smart auto-updating PWA & offline launch fallback',
+    'Persistent Player Profile, Level/XP & Guest Account Recovery Code',
+    'Server-authoritative Agent Coins & Gems + Cosmetic Shop',
+    'Daily & Weekly Missions, 8 Achievements & Season 1 Free Track',
+    'Global, Friends, Weekly, Monthly & Seasonal Leaderboards',
   ],
   updateUrl: 'https://secret-agent-find-the-imposter.netlify.app/',
   videoUrl: './videos/secret-agent-hindi-masterclass.mp4',

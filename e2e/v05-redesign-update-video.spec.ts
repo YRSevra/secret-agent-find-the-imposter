@@ -39,7 +39,7 @@ test('v0.5.0 version.json, sw.js, thumbnail & WebVTT captions serve cleanly', as
   const verRes = await request.get('/version.json');
   expect(verRes.status()).toBe(200);
   const ver = await verRes.json();
-  expect(ver.latestVersion).toBe('0.5.1');
+  expect(ver.latestVersion).toBe('0.6.0');
   expect(ver.androidApk.available).toBe(true);
   expect(ver.androidApk.url).toMatch(/^https:\/\/github\.com\/YRSevra\/secret-agent-find-the-imposter\/releases\/download\/v0\.5\.1\//);
   expect(ver.androidApk.sha256).toMatch(/^[a-f0-9]{64}$/);
